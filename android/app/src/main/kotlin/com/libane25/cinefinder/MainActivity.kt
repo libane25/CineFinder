@@ -1,9 +1,13 @@
 package com.libane25.cinefinder
 
+import android.Manifest
 import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.app.UiModeManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Environment
@@ -14,9 +18,42 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var channel: MethodChannel? = null
+    private val downloadActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val id = intent.getStringExtra(DownloadService.EXTRA_ID)
+            when (intent.action) {
+                DownloadService.ACTION_PAUSE ->
+                    channel?.invokeMethod("downloadPause", id)
+                DownloadService.ACTION_CANCEL ->
+                    channel?.invokeMethod("downloadCancel", id)
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        val filter = IntentFilter().apply {
+            addAction(DownloadService.ACTION_PAUSE)
+            addAction(DownloadService.ACTION_CANCEL)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(downloadActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(downloadActionReceiver, filter)
+        }
+    }
+
+    override fun onDestroy() {
+        try { unregisterReceiver(downloadActionReceiver) } catch (_: Exception) {}
+        super.onDestroy()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cinefinder/system")
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cinefinder/system")
+        channel!!
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "isTelevision" -> {
@@ -51,6 +88,33 @@ class MainActivity : FlutterActivity() {
                         } else {
                             result.success(false)
                         }
+                    }
+                    "startDownloadService" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            requestPermissions(
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4201
+                            )
+                        }
+                        val args = call.arguments as? Map<*, *>
+                        val intent = Intent(this, DownloadService::class.java).apply {
+                            putExtra(DownloadService.EXTRA_ID, args?.get("id")?.toString())
+                            putExtra("title", args?.get("title")?.toString())
+                            putExtra("text", args?.get("text")?.toString())
+                            putExtra("percent", (args?.get("percent") as? Number)?.toInt() ?: -1)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(intent)
+                        } else {
+                            startService(intent)
+                        }
+                        result.success(null)
+                    }
+                    "stopDownloadService" -> {
+                        stopService(Intent(this, DownloadService::class.java))
+                        result.success(null)
                     }
                     else -> result.notImplemented()
                 }

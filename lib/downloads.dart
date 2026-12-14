@@ -103,6 +103,8 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, Completer<void>> _completers = {};
   final Map<String, Future<void>> _runFutures = {};
   bool _initialized = false;
+  DateTime _lastServiceSync = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _serviceRunning = false;
   Directory? _dir;
   int freeBytes = 0;
   Timer? _notifyTimer;
@@ -125,6 +127,14 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     if (_initialized) return;
     _initialized = true;
     WidgetsBinding.instance.addObserver(this);
+    _channel.setMethodCallHandler((call) async {
+      final id = call.arguments?.toString();
+      final task = tasks.where((t) => t.id == id).firstOrNull;
+      if (task == null) return null;
+      if (call.method == 'downloadPause') await pause(task);
+      if (call.method == 'downloadCancel') await cancel(task);
+      return null;
+    });
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('downloads');
     if (raw != null && raw.isNotEmpty) {
@@ -181,11 +191,46 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   /// background. Partial files kept, resume is manual (Range).
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Android: foreground service keeps downloads running in background.
+    // iOS/other: auto-pause to protect battery (no background transfer).
+    if (Platform.isAndroid) return;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {
       pauseAll();
     }
+  }
+
+  /// Android foreground service: runs ONLY while a download is active,
+  /// stops immediately on pause/complete/cancel (no idle battery drain).
+  void _syncService({bool force = false}) {
+    if (!Platform.isAndroid) return;
+    final now = DateTime.now();
+    if (!force && now.difference(_lastServiceSync).inMilliseconds < 1000) {
+      return;
+    }
+    _lastServiceSync = now;
+    final active =
+        tasks.where((t) => t.status == DownloadStatus.downloading).toList();
+    if (active.isEmpty) {
+      if (_serviceRunning) {
+        _serviceRunning = false;
+        _channel.invokeMethod('stopDownloadService').catchError((_) => null);
+      }
+      return;
+    }
+    final t = active.first;
+    final pct = t.total > 0 ? (t.progress * 100).round() : -1;
+    final extra = active.length > 1 ? ' (+${active.length - 1} more)' : '';
+    _serviceRunning = true;
+    _channel.invokeMethod('startDownloadService', {
+      'id': t.id,
+      'title': t.name,
+      'text': pct >= 0
+          ? '$pct% · ${formatBytes(t.received)} / ${formatBytes(t.total)}$extra'
+          : '${formatBytes(t.received)} downloaded$extra',
+      'percent': pct,
+    }).catchError((_) => null);
   }
 
   Future<void> pauseAll() async {
@@ -282,6 +327,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _run(DownloadTask task) async {
     task.status = DownloadStatus.downloading;
+    _syncService(force: true);
     task.error = null;
     task.speedBps = 0;
     notifyListeners();
@@ -358,6 +404,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
             lastTime = now;
           }
           _throttledNotify();
+          _syncService();
         },
         onError: (Object e) {
           if (!done.isCompleted) done.completeError(e);
@@ -389,6 +436,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       _clients.remove(task.id)?.close();
       task.speedBps = 0;
+      _syncService(force: true);
       await _persist();
       await refreshFreeSpace();
       notifyListeners();
@@ -403,6 +451,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       task.total = task.received;
     }
     task.status = DownloadStatus.completed;
+    _syncService(force: true);
     task.error = null;
     await _persist();
     notifyListeners();
@@ -424,6 +473,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> pause(DownloadTask task) async {
     if (task.status != DownloadStatus.downloading) return;
     task.status = DownloadStatus.paused;
+    _syncService(force: true);
     task.speedBps = 0;
     final done = _completers.remove(task.id);
     if (done != null && !done.isCompleted) done.complete();
@@ -450,6 +500,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   /// Cancels: stops the stream and deletes the partial file.
   Future<void> cancel(DownloadTask task) async {
     task.status = DownloadStatus.paused; // stop _run from marking failed
+    _syncService(force: true);
     final done = _completers.remove(task.id);
     if (done != null && !done.isCompleted) done.complete();
     _clients.remove(task.id)?.close();
