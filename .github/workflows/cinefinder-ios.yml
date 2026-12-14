@@ -1,0 +1,56 @@
+name: CineFinder iOS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**'
+      - '.github/workflows/cinefinder-ios.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate app icon
+        run: |
+          python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+          python3 tools/make_icon.py
+      - name: Generate launch images
+        run: |
+          python3 - <<'PYEOF'
+          from PIL import Image
+          im=Image.open('assets/icon.png').convert('RGB')
+          base='ios/Runner/Assets.xcassets/LaunchImage.imageset/'
+          for name,size in [('LaunchImage.png',180),('LaunchImage@2x.png',360),('LaunchImage@3x.png',540)]:
+              im.resize((size,size)).save(base+name)
+          PYEOF
+      - name: Get packages
+        run: flutter pub get
+      - name: Generate launcher icons
+        run: dart run flutter_launcher_icons
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Test
+        run: flutter test
+      - name: Build unsigned iOS app v1.0.0
+        run: flutter build ios --release --no-codesign --build-name=1.0.0 --build-number=1
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/CineFinder.app
+          zip -qry CineFinder-v100.ipa Payload
+          ls -lh CineFinder-v100.ipa
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Payload/CineFinder.app/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Payload/CineFinder.app/Info.plist
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CineFinder-iOS-IPA
+          path: CineFinder-v100.ipa
+          if-no-files-found: error
