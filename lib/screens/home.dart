@@ -1,0 +1,727 @@
+import 'dart:async';
+import 'dart:ui';
+
+import 'package:flutter/material.dart';
+
+import '../api.dart';
+import '../models.dart';
+import '../store.dart';
+import '../tv.dart';
+import '../widgets.dart';
+import 'detail.dart';
+import 'player.dart';
+
+class _Section {
+  final String title;
+  final List<MetaItem> items;
+  const _Section(this.title, this.items);
+}
+
+/// Home with genuinely different sections.
+///
+/// Every row is fetched from a different catalogue slice (different sort
+/// catalogue, genre extra and/or skip offset) AND deduped against every
+/// row above it by id, so the same title never repeats down the page —
+/// the iOS home bug this replaces.
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  static const _genres = [
+    'Action',
+    'Comedy',
+    'Drama',
+    'Sci-Fi',
+    'Horror',
+    'Animation',
+    'Crime',
+    'Romance',
+  ];
+
+  bool _loading = true;
+  String? _error;
+  List<MetaItem> _hero = [];
+  List<_Section> _sections = [];
+  List<MetaItem> _top10 = [];
+  String _filter = 'All';
+  List<MetaItem>? _genreGrid;
+  bool _genreLoading = false;
+  int _heroIndex = 0;
+  MetaItem? _focusedItem; // TV: hero follows D-pad focus
+  final _heroController = PageController();
+  Timer? _heroTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _heroTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (!mounted ||
+          TvController.instance.isTv ||
+          _hero.length < 2 ||
+          !_heroController.hasClients) {
+        return;
+      }
+      final next = (_heroIndex + 1) % _hero.length;
+      _heroController.animateToPage(next,
+          duration: const Duration(milliseconds: 650), curve: Curves.easeOut);
+    });
+  }
+
+  @override
+  void dispose() {
+    _heroTimer?.cancel();
+    _heroController.dispose();
+    super.dispose();
+  }
+
+  Future<List<MetaItem>> _safe(Future<List<MetaItem>> f) async {
+    try {
+      return await f;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      // Distinct slices per section: sort catalogue + genre + skip offset.
+      final results = await Future.wait([
+        _safe(Api.catalog('movie', 'top')), // trending movies
+        _safe(Api.catalog('series', 'top')), // trending series
+        _safe(Api.catalog('movie', 'top', skip: 50)), // popular movies
+        _safe(Api.catalog('series', 'top', skip: 50)), // popular series
+        _safe(Api.catalog('movie', 'imdbRating')), // top rated
+        _safe(Api.catalog('movie', 'year')), // new releases
+        for (final g in _genres) _safe(Api.catalog('movie', 'top', genre: g)),
+      ]);
+      if (!mounted) return;
+
+      final seen = <String>{};
+      List<MetaItem> dedupe(List<MetaItem> items, {int take = 20}) {
+        final out = <MetaItem>[];
+        for (final m in items) {
+          if (seen.add(m.id)) out.add(m);
+          if (out.length >= take) break;
+        }
+        return out;
+      }
+
+      // Trending interleaves movies + series so it differs from both
+      // Popular rows below it.
+      final trending = <MetaItem>[];
+      final tm = results[0], ts = results[1];
+      for (var i = 0; i < tm.length || i < ts.length; i++) {
+        if (i < tm.length) trending.add(tm[i]);
+        if (i < ts.length) trending.add(ts[i]);
+      }
+
+      final hero =
+          dedupe(trending.where((m) => m.background != null).toList(), take: 6);
+      final trendingRow = dedupe(trending);
+      final popularMovies = dedupe(results[2]);
+      final top10 = popularMovies.take(10).toList();
+      final popularSeries = dedupe(results[3]);
+
+      final topRatedRaw = List<MetaItem>.of(results[4])
+        ..sort((a, b) => (b.rating ?? 0).compareTo(a.rating ?? 0));
+      final topRated =
+          dedupe(topRatedRaw.where((m) => (m.rating ?? 0) >= 7).toList());
+
+      final newRaw = List<MetaItem>.of(results[5])
+        ..sort((a, b) => (b.yearInt ?? 0).compareTo(a.yearInt ?? 0));
+      final newReleases = dedupe(newRaw);
+
+      final sections = <_Section>[
+        _Section('Trending Now', trendingRow),
+        _Section('Popular Movies', popularMovies),
+        _Section('Popular Series', popularSeries),
+        _Section('Top Rated', topRated),
+        _Section('New Releases', newReleases),
+      ];
+      for (var i = 0; i < _genres.length; i++) {
+        var row = dedupe(results[6 + i]);
+        if (row.length < 8) {
+          // Top up from the next slice of the same genre, still deduped.
+          final more = await _safe(
+              Api.catalog('movie', 'top', genre: _genres[i], skip: 50));
+          row = [...row, ...dedupe(more, take: 20 - row.length)];
+        }
+        sections.add(_Section(_genres[i], row));
+      }
+
+      setState(() {
+        _hero = hero;
+        _top10 = top10;
+        _sections = sections.where((s) => s.items.length >= 4).toList();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Could not load the catalogue. Check your connection.';
+      });
+    }
+  }
+
+  Future<void> _setFilter(String filter) async {
+    setState(() {
+      _filter = filter;
+      _genreGrid = null;
+    });
+    if (_genres.contains(filter)) {
+      setState(() => _genreLoading = true);
+      final both = await Future.wait([
+        _safe(Api.catalog('movie', 'top', genre: filter)),
+        _safe(Api.catalog('series', 'top', genre: filter)),
+      ]);
+      if (!mounted || _filter != filter) return;
+      final seen = <String>{};
+      final grid =
+          [...both[0], ...both[1]].where((m) => seen.add(m.id)).toList();
+      setState(() {
+        _genreGrid = grid;
+        _genreLoading = false;
+      });
+    }
+  }
+
+  void _open(MetaItem item) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => DetailScreen(item: item)),
+    );
+  }
+
+  List<_Section> get _visibleSections {
+    if (_filter == 'Movies') {
+      return _sections
+          .map((s) => _Section(
+              s.title, s.items.where((m) => m.type == 'movie').toList()))
+          .where((s) => s.items.length >= 4)
+          .toList();
+    }
+    if (_filter == 'Series') {
+      return _sections
+          .map((s) => _Section(
+              s.title, s.items.where((m) => m.type == 'series').toList()))
+          .where((s) => s.items.length >= 4)
+          .toList();
+    }
+    return _sections;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filters = ['All', 'Movies', 'Series', ..._genres];
+    return RefreshIndicator(
+      onRefresh: _load,
+      color: kAccent,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverAppBar(
+            pinned: true,
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            title: Row(children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  gradient: const LinearGradient(
+                      colors: [Color(0xFF1E1B4B), kAccent]),
+                ),
+                child: const Icon(Icons.play_arrow, size: 20),
+              ),
+              const SizedBox(width: 10),
+              const Text('CineFinder',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 21)),
+            ]),
+            flexibleSpace: ClipRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                child: Container(color: kBg.withValues(alpha: 0.5)),
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(child: _buildBody(filters)),
+          const SliverToBoxAdapter(child: SizedBox(height: 120)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBody(List<String> filters) {
+    if (_loading) {
+      return Column(children: [
+        Container(
+          height: 430,
+          margin: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(28),
+          ),
+        ),
+        const SkeletonRow(),
+        const SkeletonRow(),
+        const SkeletonRow(),
+      ]);
+    }
+    if (_error != null && _sections.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 120),
+        child: EmptyState(
+          icon: Icons.cloud_off_outlined,
+          title: 'Catalogue unavailable',
+          message: _error,
+          action: FilledButton(onPressed: _load, child: const Text('Retry')),
+        ),
+      );
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (_hero.isNotEmpty)
+        TvController.instance.isTv ? _tvHero() : _heroCarousel(),
+      const SizedBox(height: 16),
+      SizedBox(
+        height: 40,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          itemCount: filters.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 8),
+          itemBuilder: (_, i) => ChoiceChip(
+            label: Text(filters[i]),
+            selected: _filter == filters[i],
+            onSelected: (_) => _setFilter(filters[i]),
+            showCheckmark: false,
+          ),
+        ),
+      ),
+      if (_genreLoading)
+        const Padding(
+          padding: EdgeInsets.all(48),
+          child: Center(child: CircularProgressIndicator(color: kAccent)),
+        )
+      else if (_genreGrid != null)
+        _grid(_genreGrid!)
+      else ...[
+        _continueRow(),
+        for (final section in _visibleSections) ...[
+          SectionRow(
+            title: section.title,
+            items: section.items,
+            onTap: _open,
+            onFocusItem: (m) {
+              if (TvController.instance.isTv && _focusedItem?.id != m.id) {
+                setState(() => _focusedItem = m);
+              }
+            },
+            onSeeAll: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => SectionGridScreen(
+                    title: section.title, items: section.items),
+              ),
+            ),
+          ),
+          if (section.title == 'Popular Movies' && _filter == 'All')
+            Top10Row(items: _top10, onTap: _open),
+        ],
+      ],
+    ]);
+  }
+
+  Widget _grid(List<MetaItem> items) {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: TvController.instance.isTv ? 6 : 3,
+        mainAxisSpacing: 16,
+        crossAxisSpacing: 12,
+        childAspectRatio: 0.52,
+      ),
+      itemCount: items.length,
+      itemBuilder: (_, i) => PosterCard(
+          item: items[i], width: double.infinity, onTap: () => _open(items[i])),
+    );
+  }
+
+  Widget _continueRow() {
+    return AnimatedBuilder(
+      animation: Store.instance,
+      builder: (context, _) {
+        final entries = Store.instance.continueWatching;
+        if (entries.isEmpty) return const SizedBox.shrink();
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(18, 22, 18, 12),
+            child: Text('Continue Watching',
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+          ),
+          SizedBox(
+            height: 168,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              itemCount: entries.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
+              itemBuilder: (_, i) {
+                final e = entries[i];
+                return SizedBox(
+                  width: TvController.instance.isTv ? 320 : 240,
+                  child: TvFocusable(
+                    radius: 20,
+                    onTap: () {
+                      if (e.streamUrl != null) {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => PlayerScreen(
+                              url: e.streamUrl!,
+                              title: e.name,
+                              meta: MetaItem(
+                                  id: e.id,
+                                  type: e.type,
+                                  name: e.name,
+                                  poster: e.poster,
+                                  background: e.background),
+                              episodeId: e.episodeId,
+                              startPositionSec: e.positionSec,
+                            ),
+                          ),
+                        );
+                      } else {
+                        _open(MetaItem(
+                            id: e.id,
+                            type: e.type,
+                            name: e.name,
+                            poster: e.poster,
+                            background: e.background));
+                      }
+                    },
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Stack(children: [
+                            PosterImage(
+                                url: e.background ?? e.poster,
+                                width: 240,
+                                height: 120,
+                                radius: 20),
+                            Positioned.fill(
+                              child: Center(
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.55),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(Icons.play_arrow, size: 26),
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: LinearProgressIndicator(
+                                value: e.progress,
+                                minHeight: 4,
+                                backgroundColor:
+                                    Colors.white.withValues(alpha: 0.25),
+                                color: kAccent,
+                              ),
+                            ),
+                          ]),
+                          const SizedBox(height: 7),
+                          Text(e.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w600)),
+                          Text(
+                              '${(e.durationSec - e.positionSec) ~/ 60} min left',
+                              style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.55),
+                                  fontSize: 12)),
+                        ]),
+                  ),
+                );
+              },
+            ),
+          ),
+        ]);
+      },
+    );
+  }
+
+  /// TV hero: big backdrop of the currently focused title.
+  Widget _tvHero() {
+    final item = _focusedItem ?? _hero.first;
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 350),
+      child: Container(
+        key: ValueKey(item.id),
+        height: 400,
+        margin: const EdgeInsets.fromLTRB(28, 8, 28, 0),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(32),
+          child: Stack(fit: StackFit.expand, children: [
+            PosterImage(
+                url: item.backgroundLarge ?? item.posterLarge, radius: 0),
+            Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.88),
+                    Colors.black.withValues(alpha: 0.25),
+                    Colors.transparent,
+                  ],
+                  stops: const [0, 0.55, 1],
+                ),
+              ),
+            ),
+            Positioned(
+              left: 36,
+              right: 36,
+              bottom: 30,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(item.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 44, fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 8),
+                  Text(
+                    [
+                      if (item.rating != null)
+                        '★ ${item.rating!.toStringAsFixed(1)}',
+                      if (item.yearLabel.isNotEmpty) item.yearLabel,
+                      item.type == 'series' ? 'Series' : 'Movie',
+                      ...item.genres.take(3),
+                    ].join('  ·  '),
+                    style: TextStyle(
+                        fontSize: 17,
+                        color: Colors.white.withValues(alpha: 0.85)),
+                  ),
+                  if ((item.description ?? '').isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: 640,
+                      child: Text(item.description!,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 15.5,
+                              height: 1.35,
+                              color: Colors.white.withValues(alpha: 0.75))),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  Row(children: [
+                    FilledButton.icon(
+                      onPressed: () => _open(item),
+                      icon: const Icon(Icons.play_arrow),
+                      label: const Text('Play'),
+                    ),
+                    const SizedBox(width: 12),
+                    AnimatedBuilder(
+                      animation: Store.instance,
+                      builder: (context, _) {
+                        final saved = Store.instance.inMyList(item.id);
+                        return Glass(
+                          radius: 999,
+                          child: TextButton.icon(
+                            onPressed: () => Store.instance.toggleMyList(item),
+                            icon: Icon(saved ? Icons.check : Icons.add,
+                                color: Colors.white),
+                            label: Text(saved ? 'In My List' : 'My List',
+                                style: const TextStyle(color: Colors.white)),
+                          ),
+                        );
+                      },
+                    ),
+                  ]),
+                ],
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _heroCarousel() {
+    return SizedBox(
+      height: 460,
+      child: Stack(children: [
+        PageView.builder(
+          controller: _heroController,
+          itemCount: _hero.length,
+          onPageChanged: (i) => setState(() => _heroIndex = i),
+          itemBuilder: (_, i) {
+            final item = _hero[i];
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(28),
+                child: Stack(fit: StackFit.expand, children: [
+                  PosterImage(
+                      url: item.backgroundLarge ?? item.posterLarge, radius: 0),
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.transparent,
+                          Colors.black.withValues(alpha: 0.35),
+                          Colors.black.withValues(alpha: 0.92),
+                        ],
+                        stops: const [0.35, 0.65, 1],
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 20,
+                    right: 20,
+                    bottom: 20,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(item.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 30, fontWeight: FontWeight.w900)),
+                        const SizedBox(height: 6),
+                        Row(children: [
+                          if (item.rating != null) ...[
+                            const Icon(Icons.star,
+                                size: 16, color: Color(0xFFFACC15)),
+                            const SizedBox(width: 4),
+                            Text(item.rating!.toStringAsFixed(1),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700)),
+                            const SizedBox(width: 12),
+                          ],
+                          Text(
+                            [
+                              if (item.yearLabel.isNotEmpty) item.yearLabel,
+                              item.type == 'series' ? 'Series' : 'Movie',
+                              ...item.genres.take(2),
+                            ].join(' · '),
+                            style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.8)),
+                          ),
+                        ]),
+                        const SizedBox(height: 14),
+                        Row(children: [
+                          FilledButton.icon(
+                            onPressed: () => _open(item),
+                            icon: const Icon(Icons.play_arrow),
+                            label: const Text('Play'),
+                          ),
+                          const SizedBox(width: 10),
+                          AnimatedBuilder(
+                            animation: Store.instance,
+                            builder: (context, _) {
+                              final saved = Store.instance.inMyList(item.id);
+                              return Glass(
+                                radius: 999,
+                                child: TextButton.icon(
+                                  onPressed: () =>
+                                      Store.instance.toggleMyList(item),
+                                  icon: Icon(saved ? Icons.check : Icons.add,
+                                      color: Colors.white),
+                                  label: Text(saved ? 'In My List' : 'My List',
+                                      style:
+                                          const TextStyle(color: Colors.white)),
+                                ),
+                              );
+                            },
+                          ),
+                        ]),
+                      ],
+                    ),
+                  ),
+                ]),
+              ),
+            );
+          },
+        ),
+        Positioned(
+          bottom: 12,
+          right: 30,
+          child: Row(
+            children: [
+              for (var i = 0; i < _hero.length; i++)
+                Container(
+                  width: i == _heroIndex ? 20 : 7,
+                  height: 7,
+                  margin: const EdgeInsets.only(left: 5),
+                  decoration: BoxDecoration(
+                    color: i == _heroIndex
+                        ? kAccent
+                        : Colors.white.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+class SectionGridScreen extends StatelessWidget {
+  final String title;
+  final List<MetaItem> items;
+  const SectionGridScreen(
+      {super.key, required this.title, required this.items});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: glassAppBar(context, title),
+      body: GridView.builder(
+        padding: const EdgeInsets.fromLTRB(18, 110, 18, 40),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: TvController.instance.isTv ? 6 : 3,
+          mainAxisSpacing: 16,
+          crossAxisSpacing: 12,
+          childAspectRatio: 0.52,
+        ),
+        itemCount: items.length,
+        itemBuilder: (_, i) => PosterCard(
+          item: items[i],
+          width: double.infinity,
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => DetailScreen(item: items[i])),
+          ),
+        ),
+      ),
+    );
+  }
+}

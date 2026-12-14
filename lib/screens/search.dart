@@ -1,0 +1,212 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../api.dart';
+import '../tv.dart';
+import '../models.dart';
+import '../widgets.dart';
+import 'detail.dart';
+
+class SearchScreen extends StatefulWidget {
+  const SearchScreen({super.key});
+
+  /// Interleave movie/series results, deduped by id.
+  static List<MetaItem> mergeResults(
+      List<MetaItem> movies, List<MetaItem> series) {
+    final seen = <String>{};
+    final merged = <MetaItem>[];
+    for (var i = 0; i < movies.length || i < series.length; i++) {
+      if (i < movies.length && seen.add(movies[i].id)) merged.add(movies[i]);
+      if (i < series.length && seen.add(series[i].id)) merged.add(series[i]);
+    }
+    return merged;
+  }
+
+  @override
+  State<SearchScreen> createState() => _SearchScreenState();
+}
+
+class _SearchScreenState extends State<SearchScreen> {
+  static const _genres = [
+    'All',
+    'Action',
+    'Comedy',
+    'Drama',
+    'Sci-Fi',
+    'Horror',
+    'Animation',
+    'Crime',
+    'Romance',
+    'Thriller',
+  ];
+  final _controller = TextEditingController();
+  Timer? _debounce;
+  bool _loading = false;
+  List<MetaItem> _results = [];
+  String _genre = 'All';
+  String _query = '';
+  int _gen = 0;
+  bool _searched = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String value) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 450), () {
+      _query = value.trim();
+      _run();
+    });
+  }
+
+
+  Future<void> _run() async {
+    final gen = ++_gen;
+    if (_query.isEmpty && _genre == 'All') {
+      setState(() {
+        _results = [];
+        _searched = false;
+        _error = null;
+        _loading = false;
+      });
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    // Each catalogue fails independently: one bad request must not
+    // discard the other's results (that made search look empty).
+    var failures = 0;
+    Future<List<MetaItem>> fetch(String type) async {
+      try {
+        return await Api.catalog(type, 'top',
+            search: _query.isEmpty ? null : _query,
+            genre: _genre == 'All' ? null : _genre);
+      } catch (_) {
+        failures++;
+        return const [];
+      }
+    }
+
+    final both = await Future.wait([fetch('movie'), fetch('series')]);
+    if (!mounted || gen != _gen) return;
+    setState(() {
+      _results = SearchScreen.mergeResults(both[0], both[1]);
+      _loading = false;
+      _searched = true;
+      _error = failures == 2
+          ? 'Search failed — check your connection and try again.'
+          : null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: glassAppBar(context, 'Search'),
+      body: Column(children: [
+        SizedBox(height: MediaQuery.of(context).padding.top + 72),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          child: TextField(
+            controller: _controller,
+            onChanged: _onChanged,
+            onSubmitted: (value) {
+              _debounce?.cancel();
+              _query = value.trim();
+              _run();
+            },
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: 'Search movies and series…',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _controller.text.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.clear),
+                      onPressed: () {
+                        _controller.clear();
+                        _query = '';
+                        _run();
+                        setState(() {});
+                      },
+                    ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 40,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            itemCount: _genres.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, i) => ChoiceChip(
+              label: Text(_genres[i]),
+              selected: _genre == _genres[i],
+              showCheckmark: false,
+              onSelected: (_) {
+                setState(() => _genre = _genres[i]);
+                _run();
+              },
+            ),
+          ),
+        ),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator(color: kAccent))
+              : _results.isEmpty
+                  ? _error != null
+                      ? EmptyState(
+                          icon: Icons.cloud_off_outlined,
+                          title: 'Search failed',
+                          message: _error!,
+                          action: FilledButton(
+                              onPressed: _run, child: const Text('Retry')),
+                        )
+                      : _searched
+                          ? EmptyState(
+                              icon: Icons.search_off_outlined,
+                              title: 'No results',
+                              message: _query.isEmpty
+                                  ? 'Nothing found in $_genre.'
+                                  : 'No movies or series match "$_query".',
+                            )
+                          : const EmptyState(
+                              icon: Icons.search,
+                              title: 'Find something to watch',
+                              message: 'Search by title, or pick a genre.',
+                            )
+                  : GridView.builder(
+                      padding: const EdgeInsets.fromLTRB(18, 18, 18, 120),
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: TvController.instance.isTv ? 6 : 3,
+                        mainAxisSpacing: 16,
+                        crossAxisSpacing: 12,
+                        childAspectRatio: 0.52,
+                      ),
+                      itemCount: _results.length,
+                      itemBuilder: (_, i) => PosterCard(
+                        item: _results[i],
+                        width: double.infinity,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => DetailScreen(item: _results[i])),
+                        ),
+                      ),
+                    ),
+        ),
+      ]),
+    );
+  }
+}

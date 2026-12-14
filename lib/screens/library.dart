@@ -1,0 +1,546 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+import '../api.dart';
+import '../backup.dart';
+import '../phone_import.dart';
+import '../playback_settings.dart';
+import '../tv.dart';
+import '../store.dart';
+import '../widgets.dart';
+import 'detail.dart';
+import 'player.dart';
+
+class LibraryScreen extends StatelessWidget {
+  const LibraryScreen({super.key});
+
+  Future<void> _playLocalFile(BuildContext context) async {
+    try {
+      final file = await FilePicker.pickFile();
+      final path = file?.path;
+      if (path == null || !context.mounted) return;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PlayerScreen(url: path, title: path.split('/').last),
+        ),
+      );
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open that file')));
+    }
+  }
+
+  Widget _languageTile(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required String value,
+    required bool allowNone,
+    required Future<void> Function(String) onPick,
+  }) {
+    return ListTile(
+      leading: SettingsIcon(icon),
+      title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Text(languageLabel(value)),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: kSurface,
+        shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                  title: Text(title,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800, fontSize: 18))),
+              if (allowNone)
+                ListTile(
+                  title: const Text('None'),
+                  trailing:
+                      value == kNoLanguage ? const Icon(Icons.check) : null,
+                  onTap: () {
+                    onPick(kNoLanguage);
+                    Navigator.pop(ctx);
+                  },
+                ),
+              for (final lang in kLanguages)
+                ListTile(
+                  title: Text(lang.label),
+                  trailing: value == lang.code ? const Icon(Icons.check) : null,
+                  onTap: () {
+                    onPick(lang.code);
+                    Navigator.pop(ctx);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: glassAppBar(context, 'Library'),
+      body: AnimatedBuilder(
+        animation: Store.instance,
+        builder: (context, _) {
+          final store = Store.instance;
+          return ListView(
+            padding: EdgeInsets.fromLTRB(
+                0, MediaQuery.of(context).padding.top + 84, 0, 120),
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: Row(children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => _playLocalFile(context),
+                      icon: const Icon(Icons.folder_open_outlined),
+                      label: const Text('Play local file'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Glass(
+                      radius: 999,
+                      child: TextButton.icon(
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const ProvidersScreen()),
+                        ),
+                        icon: const Icon(Icons.extension_outlined,
+                            color: Colors.white),
+                        label: Text('Providers (${store.providers.length})',
+                            style: const TextStyle(color: Colors.white)),
+                      ),
+                    ),
+                  ),
+                ]),
+              ),
+              if (store.myList.isEmpty && store.history.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 80),
+                  child: EmptyState(
+                    icon: Icons.bookmark_border,
+                    title: 'Your library is empty',
+                    message:
+                        'Titles you save to My List and watch will show up here.',
+                  ),
+                ),
+              SectionRow(
+                title: 'My List',
+                items: store.myList,
+                onTap: (m) => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => DetailScreen(item: m)),
+                ),
+              ),
+              SectionRow(
+                title: 'Recently Viewed',
+                items: store.history,
+                onTap: (m) => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => DetailScreen(item: m)),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(18, 28, 18, 10),
+                child: Text('Settings',
+                    style:
+                        TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: Card(
+                  child: Column(children: [
+                    ListTile(
+                      leading: const SettingsIcon(Icons.extension_rounded),
+                      title: const Text('Stream providers'),
+                      subtitle:
+                          Text('${store.providers.length} add-on(s) installed'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const ProvidersScreen()),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(children: [
+                            const SettingsIcon(Icons.tv_rounded),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Android TV mode',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 16)),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                      TvController.instance.detectedTv
+                                          ? 'TV detected on this device'
+                                          : 'Auto-detect, or force on/off',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          color: Colors.white
+                                              .withValues(alpha: 0.6))),
+                                ],
+                              ),
+                            ),
+                          ]),
+                          const SizedBox(height: 12),
+                          SegmentedButton<String>(
+                            segments: const [
+                              ButtonSegment(value: 'auto', label: Text('Auto')),
+                              ButtonSegment(value: 'on', label: Text('On')),
+                              ButtonSegment(value: 'off', label: Text('Off')),
+                            ],
+                            selected: {store.tvMode},
+                            onSelectionChanged: (sel) async {
+                              await store.setTvMode(sel.first);
+                              TvController.instance.setMode(TvMode.values
+                                  .firstWhere((m) => m.name == sel.first));
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    _languageTile(
+                      context,
+                      icon: Icons.audiotrack_rounded,
+                      title: 'Preferred audio language',
+                      value: store.audioLanguage,
+                      allowNone: false,
+                      onPick: store.setAudioLanguage,
+                    ),
+                    _languageTile(
+                      context,
+                      icon: Icons.subtitles_rounded,
+                      title: 'Preferred subtitle language',
+                      value: store.subtitleLanguage,
+                      allowNone: true,
+                      onPick: store.setSubtitleLanguage,
+                    ),
+                    SwitchListTile(
+                      secondary: const SettingsIcon(Icons.skip_next_rounded),
+                      title: const Text('Auto-play next episode'),
+                      subtitle: const Text(
+                          'Countdown at episode end; cancel any time'),
+                      value: store.autoplayNext,
+                      onChanged: store.setAutoplayNext,
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(children: [
+                            const SettingsIcon(Icons.fast_forward_rounded),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Seek duration',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 16)),
+                                  const SizedBox(height: 2),
+                                  Text('Double-tap and TV remote seek',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          color: Colors.white
+                                              .withValues(alpha: 0.6))),
+                                ],
+                              ),
+                            ),
+                          ]),
+                          const SizedBox(height: 12),
+                          SegmentedButton<int>(
+                            // No checkmark: it squeezed "10s" into two
+                            // lines ("10\ns") on phone width.
+                            showSelectedIcon: false,
+                            style: const ButtonStyle(
+                              padding: WidgetStatePropertyAll(
+                                  EdgeInsets.symmetric(horizontal: 8)),
+                              textStyle: WidgetStatePropertyAll(
+                                  TextStyle(fontSize: 14)),
+                            ),
+                            segments: [
+                              for (final sec in kSeekOptions)
+                                ButtonSegment(
+                                    value: sec,
+                                    label: Text('${sec}s',
+                                        maxLines: 1, softWrap: false)),
+                            ],
+                            selected: {store.seekSeconds},
+                            onSelectionChanged: (sel) =>
+                                store.setSeekSeconds(sel.first),
+                          ),
+                        ],
+                      ),
+                    ),
+                    ListTile(
+                      leading: const SettingsIcon(Icons.qr_code_2_rounded),
+                      title: const Text('Receive from phone'),
+                      subtitle: const Text(
+                          'Show a QR code; phone sends providers, Live TV, '
+                          'My List and Continue Watching'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const ReceiveFromPhoneScreen()),
+                      ),
+                    ),
+                    ListTile(
+                      leading: const SettingsIcon(Icons.send_to_mobile_rounded),
+                      title: const Text('Send to TV'),
+                      subtitle: const Text('Scan the QR code shown on your TV'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const SendToTvScreen()),
+                      ),
+                    ),
+                    ListTile(
+                      leading: const SettingsIcon(Icons.cloud_upload_rounded),
+                      title: const Text('Export backup'),
+                      subtitle: const Text(
+                          'Save providers, My List, Continue Watching and '
+                          'Live TV to a file — restore after reinstalling'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () async {
+                        try {
+                          final saved = await exportBackupToFile();
+                          if (!context.mounted || !saved) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Backup saved')));
+                        } catch (_) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: Text('Could not save backup')));
+                        }
+                      },
+                    ),
+                    ListTile(
+                      leading: const SettingsIcon(Icons.cloud_download_rounded),
+                      title: const Text('Import backup'),
+                      subtitle:
+                          const Text('Restore from a CineFinder backup file'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () async {
+                        try {
+                          final counts = await importBackupFromFile();
+                          if (!context.mounted || counts == null) return;
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                              content: Text(
+                                  'Backup imported: ${describeCounts(counts)}')));
+                        } catch (_) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: Text(
+                                      'That file is not a CineFinder backup')));
+                        }
+                      },
+                    ),
+                    ListTile(
+                      leading: const SettingsIcon(Icons.history_rounded),
+                      title: const Text('Clear viewing history'),
+                      onTap: () async {
+                        await store.clearHistory();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('History cleared')));
+                      },
+                    ),
+                    const ListTile(
+                      leading: SettingsIcon(Icons.info_rounded),
+                      title: Text('CineFinder for Android'),
+                      subtitle: Text('Version 1.3.1 · Catalogue by Cinemeta · '
+                          'Streams come from providers you add.'),
+                    ),
+                  ]),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Providers: add/remove Stremio add-on manifest URLs, one-tap official.
+class ProvidersScreen extends StatefulWidget {
+  const ProvidersScreen({super.key});
+
+  @override
+  State<ProvidersScreen> createState() => _ProvidersScreenState();
+}
+
+class _ProvidersScreenState extends State<ProvidersScreen> {
+  final _controller = TextEditingController();
+  bool _busy = false;
+
+  static const _official = [
+    (
+      'WatchHub',
+      'https://watchhub.strem.io/manifest.json',
+      'Official Stremio add-on: where to watch legally'
+    ),
+    (
+      'OpenSubtitles v3',
+      'https://opensubtitles-v3.strem.io/manifest.json',
+      'Official subtitles add-on'
+    ),
+  ];
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add(String url) async {
+    if (url.trim().isEmpty || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final provider = await Api.fetchProvider(url);
+      await Store.instance.addProvider(provider);
+      _controller.clear();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('${provider.name} added')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not load that add-on manifest: $e')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: glassAppBar(context, 'Providers'),
+      body: AnimatedBuilder(
+        animation: Store.instance,
+        builder: (context, _) {
+          final providers = Store.instance.providers;
+          return ListView(
+            padding: EdgeInsets.fromLTRB(
+                18, MediaQuery.of(context).padding.top + 84, 18, 60),
+            children: [
+              Text(
+                'CineFinder ships with no stream sources. Add your own '
+                'Stremio add-on providers by manifest URL — direct URL '
+                'streams play and download in-app.',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.7)),
+              ),
+              const SizedBox(height: 16),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _controller,
+                    keyboardType: TextInputType.url,
+                    decoration: const InputDecoration(
+                      hintText: 'https://…/manifest.json',
+                      prefixIcon: Icon(Icons.link),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                FilledButton(
+                  onPressed: _busy ? null : () => _add(_controller.text),
+                  child: _busy
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Text('Add'),
+                ),
+              ]),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(2, 26, 2, 10),
+                child: Text('One-tap official',
+                    style:
+                        TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              ),
+              for (final (name, url, desc) in _official)
+                Card(
+                  margin: const EdgeInsets.symmetric(vertical: 4),
+                  child: ListTile(
+                    leading:
+                        const Icon(Icons.verified_outlined, color: kAccent),
+                    title: Text(name),
+                    subtitle: Text(desc),
+                    trailing: providers.any((p) => p.manifestUrl == url)
+                        ? const Icon(Icons.check_circle,
+                            color: Color(0xFF16A34A))
+                        : FilledButton(
+                            onPressed: _busy ? null : () => _add(url),
+                            child: const Text('Add'),
+                          ),
+                  ),
+                ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(2, 26, 2, 10),
+                child: Text('Installed',
+                    style:
+                        TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              ),
+              if (providers.isEmpty)
+                Text('No providers installed yet.',
+                    style:
+                        TextStyle(color: Colors.white.withValues(alpha: 0.6)))
+              else
+                for (final p in providers)
+                  Card(
+                    margin: const EdgeInsets.symmetric(vertical: 4),
+                    child: ListTile(
+                      leading: const SettingsIcon(Icons.extension_rounded),
+                      title: Text(p.name),
+                      subtitle: Text(
+                        '${p.resources.join(', ')}\n${p.manifestUrl}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      isThreeLine: true,
+                      trailing: IconButton(
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: () => Store.instance.removeProvider(p),
+                      ),
+                    ),
+                  ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
