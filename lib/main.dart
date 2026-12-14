@@ -80,15 +80,15 @@ class _ShellState extends State<Shell> {
           extendBody: true,
           body: IndexedStack(index: _index, children: pages),
           bottomNavigationBar: SafeArea(
-            minimum: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+            minimum: const EdgeInsets.fromLTRB(10, 0, 10, 12),
             child: Glass(
               radius: 999,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   for (var i = 0; i < _tabs.length; i++)
-                    _NavItem(
+                    Expanded(
+                        child: _NavItem(
                       icon: _index == i ? _tabs[i].$2 : _tabs[i].$1,
                       label: _tabs[i].$3,
                       selected: _index == i,
@@ -98,7 +98,7 @@ class _ShellState extends State<Shell> {
                               .length
                           : 0,
                       onTap: () => setState(() => _index = i),
-                    ),
+                        )),
                 ],
               ),
             ),
@@ -217,7 +217,7 @@ class _NavItem extends StatelessWidget {
             duration: const Duration(milliseconds: 240),
             curve: Curves.easeOut,
             padding: EdgeInsets.symmetric(
-                horizontal: selected ? 14 : 10, vertical: 8),
+                horizontal: 2, vertical: 7),
             decoration: BoxDecoration(
               color: selected
                   ? kAccent.withValues(alpha: 0.85)
@@ -230,20 +230,24 @@ class _NavItem extends StatelessWidget {
                 label: Text('$liveBadge'),
                 backgroundColor: const Color(0xFF16A34A),
                 child: Icon(icon,
-                    size: 23,
+                    size: 21,
                     color: selected
                         ? Colors.white
                         : Colors.white.withValues(alpha: 0.65)),
               ),
               const SizedBox(height: 2),
-              Text(
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
                 label,
+                maxLines: 1,
                 style: TextStyle(
-                  fontSize: 10.5,
+                  fontSize: 9.5,
                   fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
                   color: selected
                       ? Colors.white
                       : Colors.white.withValues(alpha: 0.65),
+                ),
                 ),
               ),
             ]),
