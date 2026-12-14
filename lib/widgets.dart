@@ -62,7 +62,15 @@ ThemeData cineTheme() {
         borderSide: const BorderSide(color: kAccent),
       ),
     ),
-    focusColor: kAccent.withValues(alpha: 0.35),
+    // TV: D-pad focus must be unmistakable on every Material control
+    // (buttons, chips, ListTiles, switches, segmented buttons).
+    focusColor:
+        kAccent.withValues(alpha: TvController.instance.isTv ? 0.55 : 0.35),
+    splashFactory: TvController.instance.isTv ? NoSplash.splashFactory : null,
+    listTileTheme: ListTileThemeData(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      selectedTileColor: kAccent.withValues(alpha: 0.25),
+    ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -102,27 +110,34 @@ class Glass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final box = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Colors.white.withValues(alpha: 0.14),
+            Colors.white.withValues(alpha: 0.04),
+          ],
+        ),
+      ),
+      child: child,
+    );
+    // Backdrop blur is the single most expensive effect on a 32-bit TV
+    // box (full-screen saveLayer every frame while scrolling/focusing).
+    // TV gets the same translucent look without the blur pass.
+    if (TvController.instance.isTv) {
+      return ClipRRect(borderRadius: BorderRadius.circular(radius), child: box);
+    }
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(radius),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Colors.white.withValues(alpha: 0.14),
-                Colors.white.withValues(alpha: 0.04),
-              ],
-            ),
-          ),
-          child: child,
-        ),
+        child: box,
       ),
     );
   }
@@ -137,19 +152,22 @@ PreferredSizeWidget glassAppBar(BuildContext context, String title,
     surfaceTintColor: Colors.transparent,
     elevation: 0,
     actions: actions,
-    flexibleSpace: ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: Container(
-          decoration: BoxDecoration(
-            color: kBg.withValues(alpha: 0.55),
-            border: Border(
-              bottom: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+    flexibleSpace: TvController.instance.isTv
+        ? Container(color: kBg.withValues(alpha: 0.92))
+        : ClipRect(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: kBg.withValues(alpha: 0.55),
+                  border: Border(
+                    bottom:
+                        BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
-      ),
-    ),
   );
 }
 
@@ -161,6 +179,13 @@ class TvFocusable extends StatefulWidget {
   final VoidCallback? onFocus;
   final bool autofocus;
   final double radius;
+  final FocusNode? focusNode;
+
+  /// Explicit D-pad overrides (return true = handled). Used for
+  /// deterministic rail <-> content movement instead of relying only
+  /// on geometric traversal.
+  final bool Function()? onArrowRight;
+  final bool Function()? onArrowLeft;
   const TvFocusable({
     super.key,
     required this.child,
@@ -168,6 +193,9 @@ class TvFocusable extends StatefulWidget {
     this.onFocus,
     this.autofocus = false,
     this.radius = 16,
+    this.focusNode,
+    this.onArrowRight,
+    this.onArrowLeft,
   });
 
   @override
@@ -181,20 +209,33 @@ class _TvFocusableState extends State<TvFocusable> {
   Widget build(BuildContext context) {
     final tv = TvController.instance.isTv;
     return Focus(
+      focusNode: widget.focusNode,
       autofocus: widget.autofocus,
       onFocusChange: (f) {
         setState(() => _focused = f);
         if (f) {
           widget.onFocus?.call();
           if (tv) {
+            // Minimal scroll only: alignment 0.5 re-centered the whole
+            // page on every D-pad press (vertical jump + stutter).
             Scrollable.ensureVisible(context,
-                alignment: 0.5,
-                duration: const Duration(milliseconds: 260),
+                alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+                duration: const Duration(milliseconds: 160),
                 curve: Curves.easeOut);
           }
         }
       },
       onKeyEvent: (node, event) {
+        if (event is KeyDownEvent || event is KeyRepeatEvent) {
+          if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
+              (widget.onArrowRight?.call() ?? false)) {
+            return KeyEventResult.handled;
+          }
+          if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+              (widget.onArrowLeft?.call() ?? false)) {
+            return KeyEventResult.handled;
+          }
+        }
         if (event is KeyDownEvent &&
             (event.logicalKey == LogicalKeyboardKey.enter ||
                 event.logicalKey == LogicalKeyboardKey.select ||
@@ -207,28 +248,26 @@ class _TvFocusableState extends State<TvFocusable> {
       },
       child: GestureDetector(
         onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: tv && _focused ? 1.07 : 1.0,
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(widget.radius),
-              border: Border.all(
-                color: tv && _focused ? kAccent : Colors.transparent,
-                width: 3,
+        // RepaintBoundary: focus animation repaints only this card,
+        // not the whole row/page behind it.
+        child: RepaintBoundary(
+          child: AnimatedScale(
+            scale: tv && _focused ? 1.045 : 1.0,
+            duration: Duration(milliseconds: tv ? 110 : 180),
+            curve: Curves.easeOut,
+            child: AnimatedContainer(
+              duration: Duration(milliseconds: tv ? 110 : 180),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(widget.radius),
+                border: Border.all(
+                  color: tv && _focused ? kAccent : Colors.transparent,
+                  width: 3,
+                ),
+                // No blurred glow shadow on TV: it forces an offscreen
+                // pass per focused card while navigating.
               ),
-              boxShadow: tv && _focused
-                  ? [
-                      BoxShadow(
-                          color: kAccent.withValues(alpha: 0.55),
-                          blurRadius: 22,
-                          spreadRadius: 2)
-                    ]
-                  : const [],
+              child: widget.child,
             ),
-            child: widget.child,
           ),
         ),
       ),
@@ -260,6 +299,14 @@ class PosterImage extends StatelessWidget {
       child: const Icon(Icons.movie_outlined, color: Colors.white38, size: 34),
     );
     if (url == null || url!.isEmpty) return placeholder;
+    final tv = TvController.instance.isTv;
+    // Decode at display size, not source size: posterLarge/backdrops are
+    // full-resolution; decoding dozens at native size is what made TV
+    // poster rows stutter and run out of texture memory.
+    final dpr = MediaQuery.of(context).devicePixelRatio;
+    final cacheW = width != null && width!.isFinite
+        ? (width! * dpr).round().clamp(80, tv ? 640 : 1080)
+        : (tv ? 960 : 1280);
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: CachedNetworkImage(
@@ -267,6 +314,8 @@ class PosterImage extends StatelessWidget {
         width: width,
         height: height,
         fit: BoxFit.cover,
+        memCacheWidth: cacheW,
+        fadeInDuration: tv ? Duration.zero : const Duration(milliseconds: 300),
         placeholder: (_, __) => placeholder,
         errorWidget: (_, __, ___) => placeholder,
       ),
@@ -340,10 +389,11 @@ class PosterCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 7),
                 Text(item.name,
-                    maxLines: 2,
+                    maxLines: TvController.instance.isTv ? 1 : 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w600, fontSize: 13.5)),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: TvController.instance.isTv ? 12.5 : 13.5)),
                 if (item.yearLabel.isNotEmpty)
                   Text(item.yearLabel,
                       style: TextStyle(
@@ -377,29 +427,30 @@ class SectionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     if (items.isEmpty) return const SizedBox.shrink();
     final tv = TvController.instance.isTv;
-    final cardWidth = tv ? 176.0 : 128.0;
+    final cardWidth = tv ? 118.0 : 128.0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(tv ? 28 : 18, tv ? 30 : 22, 8, 12),
+          padding: EdgeInsets.fromLTRB(tv ? 24 : 18, tv ? 20 : 22, 8, 10),
           child: Row(children: [
             Expanded(
               child: Text(title,
                   style: TextStyle(
-                      fontSize: tv ? 25 : 19, fontWeight: FontWeight.w800)),
+                      fontSize: tv ? 20 : 19, fontWeight: FontWeight.w800)),
             ),
             if (onSeeAll != null)
               TextButton(onPressed: onSeeAll, child: const Text('See all')),
           ]),
         ),
         SizedBox(
-          height: cardWidth * 1.5 + 64,
+          height: cardWidth * 1.5 + (tv ? 46 : 64),
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(horizontal: tv ? 28 : 18),
+            cacheExtent: tv ? 700 : null,
+            padding: EdgeInsets.symmetric(horizontal: tv ? 24 : 18),
             itemCount: items.length,
-            separatorBuilder: (_, __) => SizedBox(width: tv ? 18 : 12),
+            separatorBuilder: (_, __) => SizedBox(width: tv ? 14 : 12),
             itemBuilder: (_, i) => PosterCard(
                 item: items[i],
                 width: cardWidth,
@@ -433,6 +484,7 @@ class Top10Row extends StatelessWidget {
           height: 196,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
+            cacheExtent: 700,
             padding: const EdgeInsets.symmetric(horizontal: 18),
             itemCount: items.length,
             separatorBuilder: (_, __) => const SizedBox(width: 6),
@@ -527,6 +579,111 @@ class EmptyState extends StatelessWidget {
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.6))),
           ],
           if (action != null) ...[const SizedBox(height: 18), action!],
+        ]),
+      ),
+    );
+  }
+}
+
+/// Text input that is safe with a TV remote.
+///
+/// A raw [TextField] traps the D-pad: arrow keys move the text cursor
+/// instead of focus, so on Providers/Search/Live TV the remote could
+/// never leave the field (the "can't go further than the bar" bug).
+/// On TV this renders a focusable field look-alike; OK opens a dialog
+/// with a real autofocused [TextField] (system keyboard), and closing
+/// it returns focus to the field. On phone it is a plain [TextField].
+class TvTextField extends StatelessWidget {
+  final TextEditingController controller;
+  final String hintText;
+  final IconData prefixIcon;
+  final TextInputType? keyboardType;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  const TvTextField({
+    super.key,
+    required this.controller,
+    required this.hintText,
+    required this.prefixIcon,
+    this.keyboardType,
+    this.onChanged,
+    this.onSubmitted,
+  });
+
+  Future<void> _edit(BuildContext context) async {
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kSurface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(hintText,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: keyboardType,
+          textInputAction: TextInputAction.done,
+          onChanged: onChanged,
+          onSubmitted: (v) => Navigator.pop(ctx, v),
+          decoration:
+              InputDecoration(hintText: hintText, prefixIcon: Icon(prefixIcon)),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, controller.text),
+              child: const Text('Done')),
+        ],
+      ),
+    );
+    if (result != null) onSubmitted?.call(result);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!TvController.instance.isTv) {
+      return TextField(
+        controller: controller,
+        keyboardType: keyboardType,
+        onChanged: onChanged,
+        onSubmitted: onSubmitted,
+        textInputAction: TextInputAction.search,
+        decoration:
+            InputDecoration(hintText: hintText, prefixIcon: Icon(prefixIcon)),
+      );
+    }
+    return TvFocusable(
+      radius: 28,
+      onTap: () => _edit(context),
+      child: Container(
+        height: 56,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+        ),
+        child: Row(children: [
+          Icon(prefixIcon, color: Colors.white70),
+          const SizedBox(width: 12),
+          Expanded(
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (_, value, __) => Text(
+                value.text.isEmpty ? hintText : value.text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 16,
+                  color: value.text.isEmpty
+                      ? Colors.white.withValues(alpha: 0.45)
+                      : Colors.white,
+                ),
+              ),
+            ),
+          ),
+          const Icon(Icons.keyboard_outlined, color: Colors.white38),
         ]),
       ),
     );

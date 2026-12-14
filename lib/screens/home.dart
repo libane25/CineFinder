@@ -51,7 +51,9 @@ class _HomeScreenState extends State<HomeScreen> {
   List<MetaItem>? _genreGrid;
   bool _genreLoading = false;
   int _heroIndex = 0;
-  MetaItem? _focusedItem; // TV: hero follows D-pad focus
+  // TV: hero follows D-pad focus via a notifier so moving focus only
+  // rebuilds the hero, never the poster rows below (stutter source).
+  final _focusedItem = ValueNotifier<MetaItem?>(null);
   final _heroController = PageController();
   Timer? _heroTimer;
 
@@ -76,6 +78,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _heroTimer?.cancel();
     _heroController.dispose();
+    _focusedItem.dispose();
     super.dispose();
   }
 
@@ -223,12 +226,12 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final filters = ['All', 'Movies', 'Series', ..._genres];
-    return RefreshIndicator(
-      onRefresh: _load,
-      color: kAccent,
-      child: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
+    final tv = TvController.instance.isTv;
+    final scroll = CustomScrollView(
+      cacheExtent: tv ? 900 : null,
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        if (!tv)
           SliverAppBar(
             pinned: true,
             backgroundColor: Colors.transparent,
@@ -256,18 +259,19 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
-          SliverToBoxAdapter(child: _buildBody(filters)),
-          const SliverToBoxAdapter(child: SizedBox(height: 120)),
-        ],
-      ),
+        SliverToBoxAdapter(child: _buildBody(filters)),
+        SliverToBoxAdapter(child: SizedBox(height: tv ? 40 : 120)),
+      ],
     );
+    if (tv) return scroll;
+    return RefreshIndicator(onRefresh: _load, color: kAccent, child: scroll);
   }
 
   Widget _buildBody(List<String> filters) {
     if (_loading) {
       return Column(children: [
         Container(
-          height: 430,
+          height: TvController.instance.isTv ? 300 : 430,
           margin: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: Colors.white.withValues(alpha: 0.06),
@@ -293,12 +297,14 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (_hero.isNotEmpty)
         TvController.instance.isTv ? _tvHero() : _heroCarousel(),
-      const SizedBox(height: 16),
+      SizedBox(height: TvController.instance.isTv ? 10 : 16),
       SizedBox(
         height: 40,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 18),
+          cacheExtent: 700,
+          padding: EdgeInsets.symmetric(
+              horizontal: TvController.instance.isTv ? 24 : 18),
           itemCount: filters.length,
           separatorBuilder: (_, __) => const SizedBox(width: 8),
           itemBuilder: (_, i) => ChoiceChip(
@@ -324,8 +330,9 @@ class _HomeScreenState extends State<HomeScreen> {
             items: section.items,
             onTap: _open,
             onFocusItem: (m) {
-              if (TvController.instance.isTv && _focusedItem?.id != m.id) {
-                setState(() => _focusedItem = m);
+              if (TvController.instance.isTv &&
+                  _focusedItem.value?.id != m.id) {
+                _focusedItem.value = m;
               }
             },
             onSeeAll: () => Navigator.push(
@@ -336,7 +343,9 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
-          if (section.title == 'Popular Movies' && _filter == 'All')
+          if (section.title == 'Popular Movies' &&
+              _filter == 'All' &&
+              !TvController.instance.isTv)
             Top10Row(items: _top10, onTap: _open),
         ],
       ],
@@ -349,14 +358,17 @@ class _HomeScreenState extends State<HomeScreen> {
       physics: const NeverScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: TvController.instance.isTv ? 6 : 3,
+        crossAxisCount: TvController.instance.isTv ? 7 : 3,
         mainAxisSpacing: 16,
         crossAxisSpacing: 12,
         childAspectRatio: 0.52,
       ),
       itemCount: items.length,
       itemBuilder: (_, i) => PosterCard(
-          item: items[i], width: double.infinity, onTap: () => _open(items[i])),
+          item: items[i],
+          width: double.infinity,
+          onTap: () => _open(items[i]),
+          onFocus: () => _focusedItem.value = items[i]),
     );
   }
 
@@ -373,16 +385,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
           ),
           SizedBox(
-            height: 168,
+            height: TvController.instance.isTv ? 190 : 168,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 18),
+              cacheExtent: 700,
+              padding: EdgeInsets.symmetric(
+                  horizontal: TvController.instance.isTv ? 24 : 18),
               itemCount: entries.length,
               separatorBuilder: (_, __) => const SizedBox(width: 12),
               itemBuilder: (_, i) {
                 final e = entries[i];
                 return SizedBox(
-                  width: TvController.instance.isTv ? 320 : 240,
+                  width: TvController.instance.isTv ? 280 : 240,
                   child: TvFocusable(
                     radius: 20,
                     onTap: () {
@@ -419,8 +433,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           Stack(children: [
                             PosterImage(
                                 url: e.background ?? e.poster,
-                                width: 240,
-                                height: 120,
+                                width: TvController.instance.isTv ? 280 : 240,
+                                height: TvController.instance.isTv ? 140 : 120,
                                 radius: 20),
                             Positioned.fill(
                               child: Center(
@@ -469,38 +483,40 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// TV hero: big backdrop of the currently focused title.
+  /// TV hero (Stremio-TV style): backdrop on the right, title/meta/
+  /// description on the left, follows the focused poster. No buttons:
+  /// OK on a poster opens it, and nothing steals focus between the
+  /// rail and the rows. Only this widget rebuilds on focus change.
   Widget _tvHero() {
-    final item = _focusedItem ?? _hero.first;
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 350),
-      child: Container(
-        key: ValueKey(item.id),
-        height: 400,
-        margin: const EdgeInsets.fromLTRB(28, 8, 28, 0),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(32),
+    return ValueListenableBuilder<MetaItem?>(
+      valueListenable: _focusedItem,
+      builder: (context, focused, _) {
+        final item = focused ?? _hero.first;
+        return SizedBox(
+          height: 302,
           child: Stack(fit: StackFit.expand, children: [
-            PosterImage(
-                url: item.backgroundLarge ?? item.posterLarge, radius: 0),
+            Positioned(
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: MediaQuery.of(context).size.width * 0.66,
+              child: PosterImage(
+                  url: item.backgroundLarge ?? item.posterLarge, radius: 0),
+            ),
             Container(
-              decoration: BoxDecoration(
+              decoration: const BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.centerLeft,
                   end: Alignment.centerRight,
-                  colors: [
-                    Colors.black.withValues(alpha: 0.88),
-                    Colors.black.withValues(alpha: 0.25),
-                    Colors.transparent,
-                  ],
-                  stops: const [0, 0.55, 1],
+                  colors: [kBg, Color(0xE607070F), Colors.transparent],
+                  stops: [0, 0.42, 0.78],
                 ),
               ),
             ),
             Positioned(
-              left: 36,
-              right: 36,
-              bottom: 30,
+              left: 28,
+              top: 34,
+              width: 470,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -508,64 +524,51 @@ class _HomeScreenState extends State<HomeScreen> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          fontSize: 44, fontWeight: FontWeight.w900)),
-                  const SizedBox(height: 8),
+                          fontSize: 36,
+                          height: 1.05,
+                          fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 10),
                   Text(
                     [
+                      if (item.runtime != null && item.runtime!.isNotEmpty)
+                        item.runtime!,
+                      if (item.yearLabel.isNotEmpty) item.yearLabel,
                       if (item.rating != null)
                         '★ ${item.rating!.toStringAsFixed(1)}',
-                      if (item.yearLabel.isNotEmpty) item.yearLabel,
                       item.type == 'series' ? 'Series' : 'Movie',
                       ...item.genres.take(3),
-                    ].join('  ·  '),
+                    ].join('   '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                        fontSize: 17,
+                        fontSize: 15,
                         color: Colors.white.withValues(alpha: 0.85)),
                   ),
                   if ((item.description ?? '').isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: 640,
-                      child: Text(item.description!,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 15.5,
-                              height: 1.35,
-                              color: Colors.white.withValues(alpha: 0.75))),
-                    ),
+                    const SizedBox(height: 12),
+                    Text(item.description!,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            height: 1.4,
+                            color: Colors.white.withValues(alpha: 0.78))),
                   ],
-                  const SizedBox(height: 16),
-                  Row(children: [
-                    FilledButton.icon(
-                      onPressed: () => _open(item),
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('Play'),
-                    ),
-                    const SizedBox(width: 12),
-                    AnimatedBuilder(
-                      animation: Store.instance,
-                      builder: (context, _) {
-                        final saved = Store.instance.inMyList(item.id);
-                        return Glass(
-                          radius: 999,
-                          child: TextButton.icon(
-                            onPressed: () => Store.instance.toggleMyList(item),
-                            icon: Icon(saved ? Icons.check : Icons.add,
-                                color: Colors.white),
-                            label: Text(saved ? 'In My List' : 'My List',
-                                style: const TextStyle(color: Colors.white)),
-                          ),
-                        );
-                      },
-                    ),
-                  ]),
+                  if (item.cast.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(item.cast.take(3).join(', '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 13.5,
+                            color: Colors.white.withValues(alpha: 0.6))),
+                  ],
                 ],
               ),
             ),
           ]),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -705,9 +708,14 @@ class SectionGridScreen extends StatelessWidget {
       extendBodyBehindAppBar: true,
       appBar: glassAppBar(context, title),
       body: GridView.builder(
-        padding: const EdgeInsets.fromLTRB(18, 110, 18, 40),
+        cacheExtent: 900,
+        padding: EdgeInsets.fromLTRB(
+            TvController.instance.isTv ? 28 : 18,
+            TvController.instance.isTv ? 84 : 110,
+            TvController.instance.isTv ? 28 : 18,
+            40),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: TvController.instance.isTv ? 6 : 3,
+          crossAxisCount: TvController.instance.isTv ? 7 : 3,
           mainAxisSpacing: 16,
           crossAxisSpacing: 12,
           childAspectRatio: 0.52,

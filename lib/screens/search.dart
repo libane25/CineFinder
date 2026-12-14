@@ -65,7 +65,6 @@ class _SearchScreenState extends State<SearchScreen> {
     });
   }
 
-
   Future<void> _run() async {
     final gen = ++_gen;
     if (_query.isEmpty && _genre == 'All') {
@@ -116,30 +115,17 @@ class _SearchScreenState extends State<SearchScreen> {
         SizedBox(height: MediaQuery.of(context).padding.top + 72),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18),
-          child: TextField(
+          child: TvTextField(
             controller: _controller,
             onChanged: _onChanged,
             onSubmitted: (value) {
               _debounce?.cancel();
               _query = value.trim();
               _run();
+              setState(() {});
             },
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              hintText: 'Search movies and series…',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: _controller.text.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        _controller.clear();
-                        _query = '';
-                        _run();
-                        setState(() {});
-                      },
-                    ),
-            ),
+            hintText: 'Search movies and series…',
+            prefixIcon: Icons.search,
           ),
         ),
         const SizedBox(height: 12),
@@ -147,7 +133,9 @@ class _SearchScreenState extends State<SearchScreen> {
           height: 40,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 18),
+            cacheExtent: 700,
+            padding: EdgeInsets.symmetric(
+                horizontal: TvController.instance.isTv ? 28 : 18),
             itemCount: _genres.length,
             separatorBuilder: (_, __) => const SizedBox(width: 8),
             itemBuilder: (_, i) => ChoiceChip(
@@ -187,9 +175,14 @@ class _SearchScreenState extends State<SearchScreen> {
                               message: 'Search by title, or pick a genre.',
                             )
                   : GridView.builder(
-                      padding: const EdgeInsets.fromLTRB(18, 18, 18, 120),
+                      cacheExtent: 900,
+                      padding: EdgeInsets.fromLTRB(
+                          TvController.instance.isTv ? 28 : 18,
+                          18,
+                          TvController.instance.isTv ? 28 : 18,
+                          TvController.instance.isTv ? 40 : 120),
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: TvController.instance.isTv ? 6 : 3,
+                        crossAxisCount: TvController.instance.isTv ? 7 : 3,
                         mainAxisSpacing: 16,
                         crossAxisSpacing: 12,
                         childAspectRatio: 0.52,

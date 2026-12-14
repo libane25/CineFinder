@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../models.dart';
 import '../store.dart';
+import '../tv.dart';
 import '../widgets.dart';
 import 'player.dart';
 
@@ -82,13 +83,12 @@ class _LiveScreenState extends State<LiveScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 18),
           child: Row(children: [
             Expanded(
-              child: TextField(
+              child: TvTextField(
                 controller: _urlController,
                 keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  hintText: 'M3U playlist URL…',
-                  prefixIcon: Icon(Icons.playlist_play),
-                ),
+                hintText: 'M3U playlist URL…',
+                prefixIcon: Icons.playlist_play,
+                onSubmitted: (_) => _load(),
               ),
             ),
             const SizedBox(width: 10),
@@ -99,13 +99,12 @@ class _LiveScreenState extends State<LiveScreen> {
         const SizedBox(height: 12),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18),
-          child: TextField(
+          child: TvTextField(
             controller: _searchController,
             onChanged: (v) => setState(() => _query = v.trim()),
-            decoration: const InputDecoration(
-              hintText: 'Search channels…',
-              prefixIcon: Icon(Icons.search),
-            ),
+            onSubmitted: (v) => setState(() => _query = v.trim()),
+            hintText: 'Search channels…',
+            prefixIcon: Icons.search,
           ),
         ),
         Expanded(
@@ -125,7 +124,12 @@ class _LiveScreenState extends State<LiveScreen> {
                               'Paste your own M3U playlist URL above to watch live channels.',
                         )
                       : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(18, 14, 18, 120),
+                          cacheExtent: 800,
+                          padding: EdgeInsets.fromLTRB(
+                              TvController.instance.isTv ? 28 : 18,
+                              14,
+                              TvController.instance.isTv ? 28 : 18,
+                              TvController.instance.isTv ? 40 : 120),
                           itemCount: visible.length,
                           itemBuilder: (_, i) {
                             final c = visible[i];

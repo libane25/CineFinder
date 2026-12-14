@@ -14,6 +14,7 @@ import '../api.dart';
 import '../models.dart';
 import '../playback_settings.dart';
 import '../store.dart';
+import '../tv.dart';
 import '../widgets.dart';
 
 class _Cue {
@@ -66,6 +67,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final List<StreamSubscription<dynamic>> _subs = [];
 
   bool _showControls = true;
+  bool _tvMenuMode = false; // TV: Up focuses top-bar buttons (quality/subs)
+  final _tvTopBarNode = FocusNode();
   bool _playing = false;
   bool _buffering = true;
   Duration _position = Duration.zero;
@@ -168,6 +171,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (done) _onCompleted();
     }));
 
+    if (TvController.instance.isTv) {
+      HardwareKeyboard.instance.addHandler(_onTvHardwareKey);
+    }
     _player.open(Media(_url));
     _autoLoadPreferredSubtitle();
     _scheduleHide();
@@ -359,6 +365,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _position = Duration.zero;
       _showControls = true;
     });
+    if (TvController.instance.isTv) {
+      HardwareKeyboard.instance.addHandler(_onTvHardwareKey);
+    }
     _player.open(Media(_url));
     _autoLoadPreferredSubtitle();
     _scheduleHide();
@@ -383,6 +392,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onTvHardwareKey);
+    _tvTopBarNode.dispose();
     _save();
     _hideTimer?.cancel();
     _indicatorTimer?.cancel();
@@ -649,6 +660,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _subtitleLabel = null;
       _buffering = true;
     });
+    if (TvController.instance.isTv) {
+      HardwareKeyboard.instance.addHandler(_onTvHardwareKey);
+    }
     _player.open(Media(_url));
     _autoLoadPreferredSubtitle();
     _showIndicator('Quality: ${stream.qualityLabel}');
@@ -885,6 +899,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     child: Column(children: [
                       Row(children: [
                         IconButton(
+                          focusNode: _tvTopBarNode,
                           icon: const Icon(Icons.arrow_back),
                           onPressed: () => Navigator.pop(context),
                         ),
@@ -956,10 +971,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               iconSize: 44,
                               icon: Icon(
                                   _playing ? Icons.pause : Icons.play_arrow),
-                              onPressed: () {
-                                _player.playOrPause();
-                                _scheduleHide();
-                              },
+                              onPressed: _togglePlay,
                             ),
                           ),
                           const SizedBox(width: 28),
@@ -1006,65 +1018,111 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  /// TV remote: OK play/pause, ◀ ▶ seek, ▲ ▼ volume, Back exits,
-  /// media keys. When controls are visible, D-pad moves focus between
-  /// buttons instead (arrows ignored here).
-  KeyEventResult _onRemoteKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
+  void _togglePlay() {
+    // Explicit play()/pause() from known state: playOrPause() could
+    // no-op against a stale mpv state after buffering/seek on TV.
+    if (_playing) {
+      _player.pause();
+    } else {
+      _player.play();
+    }
+    if (!_showControls) setState(() => _showControls = true);
+    _scheduleHide();
+  }
+
+  /// TV remote at hardware level, BEFORE focus traversal/buttons.
+  ///
+  /// Old bug: with controls visible, OK activated whichever button had
+  /// focus (back/seek/slider), so after pausing you could not resume
+  /// with OK. Now OK/media always toggles play-pause, arrows always
+  /// seek, up/down volume, Back hides controls first then exits.
+  /// Menus (bottom sheets) are routes above this screen; while one is
+  /// open its focus scope is current and we let keys through.
+  bool _onTvHardwareKey(KeyEvent event) {
+    if (!mounted || event is KeyUpEvent) return false;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
+    if (_tvMenuMode) {
+      final k = event.logicalKey;
+      if (k == LogicalKeyboardKey.goBack ||
+          k == LogicalKeyboardKey.browserBack ||
+          k == LogicalKeyboardKey.escape) {
+        setState(() => _tvMenuMode = false);
+        return true;
+      }
+      return false; // D-pad drives top-bar buttons normally
     }
     final key = event.logicalKey;
-    void show() {
+    final repeat = event is KeyRepeatEvent;
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.space ||
+        key == LogicalKeyboardKey.gameButtonA ||
+        key == LogicalKeyboardKey.mediaPlayPause) {
+      if (!repeat) _togglePlay();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.mediaPlay) {
+      _player.play();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.mediaPause) {
+      _player.pause();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.arrowRight ||
+        key == LogicalKeyboardKey.mediaFastForward) {
+      _seekBy(key == LogicalKeyboardKey.mediaFastForward ? 30 : _seekStep);
       if (!_showControls) setState(() => _showControls = true);
       _scheduleHide();
+      return true;
     }
+    if (key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.mediaRewind) {
+      _seekBy(key == LogicalKeyboardKey.mediaRewind ? -30 : -_seekStep);
+      if (!_showControls) setState(() => _showControls = true);
+      _scheduleHide();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      // Focus the top bar (quality / aspect / speed / subtitles).
+      setState(() {
+        _showControls = true;
+        _tvMenuMode = true;
+      });
+      _hideTimer?.cancel();
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _tvTopBarNode.requestFocus());
+      return true;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _hideTimer?.cancel();
+      setState(() => _showControls = false);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.goBack ||
+        key == LogicalKeyboardKey.browserBack ||
+        key == LogicalKeyboardKey.escape) {
+      if (_showControls && _playing) {
+        _hideTimer?.cancel();
+        setState(() => _showControls = false);
+        return true;
+      }
+      return false; // let system Back pop the player
+    }
+    return false;
+  }
 
+  KeyEventResult _onRemoteKey(FocusNode node, KeyEvent event) {
+    // TV keys are handled by _onTvHardwareKey; this only covers
+    // non-TV hardware keyboards.
+    if (TvController.instance.isTv) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
     if (key == LogicalKeyboardKey.mediaPlayPause ||
-        key == LogicalKeyboardKey.mediaPlay ||
-        key == LogicalKeyboardKey.mediaPause) {
-      _player.playOrPause();
-      show();
+        key == LogicalKeyboardKey.space) {
+      _togglePlay();
       return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.mediaFastForward) {
-      _seekBy(30);
-      show();
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.mediaRewind) {
-      _seekBy(-30);
-      show();
-      return KeyEventResult.handled;
-    }
-    if (!_showControls) {
-      if (key == LogicalKeyboardKey.enter ||
-          key == LogicalKeyboardKey.select ||
-          key == LogicalKeyboardKey.space ||
-          key == LogicalKeyboardKey.gameButtonA) {
-        _player.playOrPause();
-        show();
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowLeft) {
-        _seekBy(-_seekStep);
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowRight) {
-        _seekBy(_seekStep);
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowUp) {
-        _volume = (_volume + 5).clamp(0, 100);
-        _player.setVolume(_volume);
-        _showIndicator('Volume ${_volume.round()}%');
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowDown) {
-        _volume = (_volume - 5).clamp(0, 100);
-        _player.setVolume(_volume);
-        _showIndicator('Volume ${_volume.round()}%');
-        return KeyEventResult.handled;
-      }
     }
     return KeyEventResult.ignored;
   }

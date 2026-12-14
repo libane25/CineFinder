@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'downloads.dart';
@@ -15,10 +16,18 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Never let a native/plugin failure blank the app (TV boxes especially):
   // each init is guarded and the UI always starts.
-  try { MediaKit.ensureInitialized(); } catch (_) {}
-  try { await Store.instance.init(); } catch (_) {}
-  try { await TvController.instance.init(Store.instance.tvMode); } catch (_) {}
-  try { await DownloadManager.instance.init(); } catch (_) {}
+  try {
+    MediaKit.ensureInitialized();
+  } catch (_) {}
+  try {
+    await Store.instance.init();
+  } catch (_) {}
+  try {
+    await TvController.instance.init(Store.instance.tvMode);
+  } catch (_) {}
+  try {
+    await DownloadManager.instance.init();
+  } catch (_) {}
   runApp(const CineFinderApp());
 }
 
@@ -48,6 +57,65 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   int _index = 0;
 
+  // TV deterministic focus: one scope per page + one node per rail item.
+  // Right on the rail enters the page scope; Back in content returns to
+  // the rail; hidden pages are ExcludeFocus'd so their controls can
+  // never steal D-pad traversal (the old IndexedStack trap).
+  final _railNodes = List.generate(6, (_) => FocusNode());
+  final _pageScopes = List.generate(6, (_) => FocusScopeNode());
+
+  @override
+  void dispose() {
+    for (final n in _railNodes) {
+      n.dispose();
+    }
+    for (final n in _pageScopes) {
+      n.dispose();
+    }
+    super.dispose();
+  }
+
+  bool _enterContent() {
+    _pageScopes[_index].requestFocus();
+    return true;
+  }
+
+  KeyEventResult _onShellKey(FocusNode node, KeyEvent event) {
+    if (!TvController.instance.isTv || event is! KeyDownEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      // Deterministic return: geometric traversal alone often refuses
+      // to jump from a full-width content row back to the slim rail.
+      // If focus is in the first content column, Left goes to the rail;
+      // deeper in a row, Left moves within the row normally.
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary != null && !_railNodes.contains(primary)) {
+        final box = primary.context?.findRenderObject();
+        if (box is RenderBox && box.hasSize) {
+          final left = box.localToGlobal(Offset.zero).dx;
+          if (left < 200) {
+            _railNodes[_index].requestFocus();
+            return KeyEventResult.handled;
+          }
+        }
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.goBack ||
+        key == LogicalKeyboardKey.browserBack ||
+        key == LogicalKeyboardKey.escape) {
+      final primary = FocusManager.instance.primaryFocus;
+      final inRail = _railNodes.contains(primary);
+      if (!inRail) {
+        _railNodes[_index].requestFocus();
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
   static const _tabs = [
     (Icons.home_outlined, Icons.home, 'Home'),
     (Icons.search_outlined, Icons.search, 'Search'),
@@ -67,20 +135,37 @@ class _ShellState extends State<Shell> {
       const LibraryScreen(),
       const ProvidersScreen(),
     ];
+    final stack = IndexedStack(
+      index: _index,
+      children: [
+        for (var i = 0; i < pages.length; i++)
+          FocusScope(
+            node: _pageScopes[i],
+            child: ExcludeFocus(
+              excluding: i != _index,
+              child: TickerMode(enabled: i == _index, child: pages[i]),
+            ),
+          ),
+      ],
+    );
     return AnimatedBuilder(
       animation: TvController.instance,
       builder: (context, _) {
         if (TvController.instance.isTv) {
-          return Scaffold(
-            body: Row(children: [
-              _tvRail(),
-              Expanded(child: IndexedStack(index: _index, children: pages)),
-            ]),
+          return Focus(
+            canRequestFocus: false,
+            onKeyEvent: _onShellKey,
+            child: Scaffold(
+              body: Row(children: [
+                _tvRail(),
+                Expanded(child: stack),
+              ]),
+            ),
           );
         }
         return Scaffold(
           extendBody: true,
-          body: IndexedStack(index: _index, children: pages),
+          body: stack,
           bottomNavigationBar: SafeArea(
             minimum: const EdgeInsets.fromLTRB(10, 0, 10, 12),
             child: Glass(
@@ -100,7 +185,7 @@ class _ShellState extends State<Shell> {
                               .length
                           : 0,
                       onTap: () => setState(() => _index = i),
-                        )),
+                    )),
                 ],
               ),
             ),
@@ -110,80 +195,75 @@ class _ShellState extends State<Shell> {
     );
   }
 
-  /// 10-foot glass side rail for Android TV (D-pad focusable).
+  /// Slim icon rail (Stremio-TV style). Focusing an item selects the
+  /// page; Right or OK moves focus into the page content.
   Widget _tvRail() {
     return Container(
-      width: 232,
-      margin: const EdgeInsets.fromLTRB(18, 18, 6, 18),
-      child: Glass(
-        radius: 32,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 22),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 2, 12, 24),
-            child: Row(children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  gradient: const LinearGradient(
-                      colors: [Color(0xFF1E1B4B), kAccent]),
-                ),
-                child: const Icon(Icons.play_arrow, size: 24),
-              ),
-              const SizedBox(width: 12),
-              const Text('CineFinder',
-                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 21)),
-            ]),
+      width: 84,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        border: Border(
+            right: BorderSide(color: Colors.white.withValues(alpha: 0.08))),
+      ),
+      child: Column(children: [
+        Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(13),
+            gradient:
+                const LinearGradient(colors: [Color(0xFF1E1B4B), kAccent]),
           ),
-          for (var i = 0; i < _tabs.length; i++)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: TvFocusable(
-                autofocus: i == 0,
-                radius: 20,
-                onTap: () => setState(() => _index = i),
-                onFocus: () => setState(() => _index = i),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                  decoration: BoxDecoration(
-                    color: _index == i
-                        ? kAccent.withValues(alpha: 0.85)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(children: [
-                    Icon(_index == i ? _tabs[i].$2 : _tabs[i].$1,
-                        size: 26,
-                        color: _index == i
-                            ? Colors.white
-                            : Colors.white.withValues(alpha: 0.7)),
-                    const SizedBox(width: 14),
-                    Text(_tabs[i].$3,
-                        style: TextStyle(
-                            fontSize: 17,
-                            fontWeight:
-                                _index == i ? FontWeight.w800 : FontWeight.w600,
-                            color: _index == i
-                                ? Colors.white
-                                : Colors.white.withValues(alpha: 0.75))),
-                  ]),
+          child: const Icon(Icons.play_arrow, size: 26),
+        ),
+        const SizedBox(height: 14),
+        for (var i = 0; i < _tabs.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: TvFocusable(
+              focusNode: _railNodes[i],
+              autofocus: i == 0,
+              radius: 18,
+              onTap: _enterContent,
+              onArrowRight: _enterContent,
+              onFocus: () {
+                if (_index != i) setState(() => _index = i);
+              },
+              child: Container(
+                width: 62,
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                decoration: BoxDecoration(
+                  color: _index == i
+                      ? kAccent.withValues(alpha: 0.85)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(18),
                 ),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(_index == i ? _tabs[i].$2 : _tabs[i].$1,
+                      size: 24,
+                      color: _index == i
+                          ? Colors.white
+                          : Colors.white.withValues(alpha: 0.65)),
+                  const SizedBox(height: 3),
+                  Text(_tabs[i].$3,
+                      maxLines: 1,
+                      style: TextStyle(
+                          fontSize: 10,
+                          fontWeight:
+                              _index == i ? FontWeight.w800 : FontWeight.w600,
+                          color: _index == i
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.6))),
+                ]),
               ),
             ),
-          const Spacer(),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Text('OK select · Back exits',
-                style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.45),
-                    fontSize: 12.5)),
           ),
-        ]),
-      ),
+        const Spacer(),
+        Text('▶ open',
+            style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.4), fontSize: 10.5)),
+      ]),
     );
   }
 }
@@ -218,8 +298,7 @@ class _NavItem extends StatelessWidget {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 240),
             curve: Curves.easeOut,
-            padding: EdgeInsets.symmetric(
-                horizontal: 2, vertical: 7),
+            padding: EdgeInsets.symmetric(horizontal: 2, vertical: 7),
             decoration: BoxDecoration(
               color: selected
                   ? kAccent.withValues(alpha: 0.85)
@@ -241,15 +320,15 @@ class _NavItem extends StatelessWidget {
               FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(
-                label,
-                maxLines: 1,
-                style: TextStyle(
-                  fontSize: 9.5,
-                  fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
-                  color: selected
-                      ? Colors.white
-                      : Colors.white.withValues(alpha: 0.65),
-                ),
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+                    color: selected
+                        ? Colors.white
+                        : Colors.white.withValues(alpha: 0.65),
+                  ),
                 ),
               ),
             ]),

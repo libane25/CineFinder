@@ -23,6 +23,7 @@ class DownloadsScreen extends StatelessWidget {
           final totalSize =
               completed.fold<int>(0, (sum, t) => sum + t.received);
           return ListView(
+            cacheExtent: 800,
             padding: EdgeInsets.fromLTRB(
                 18, MediaQuery.of(context).padding.top + 84, 18, 120),
             children: [

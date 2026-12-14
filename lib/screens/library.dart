@@ -94,8 +94,12 @@ class LibraryScreen extends StatelessWidget {
         builder: (context, _) {
           final store = Store.instance;
           return ListView(
+            cacheExtent: 800,
             padding: EdgeInsets.fromLTRB(
-                0, MediaQuery.of(context).padding.top + 84, 0, 120),
+                0,
+                MediaQuery.of(context).padding.top + 84,
+                0,
+                TvController.instance.isTv ? 40 : 120),
             children: [
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -430,7 +434,7 @@ class LibraryScreen extends StatelessWidget {
                     const ListTile(
                       leading: SettingsIcon(Icons.info_rounded),
                       title: Text('CineFinder for Android'),
-                      subtitle: Text('Version 1.3.1 · Catalogue by Cinemeta · '
+                      subtitle: Text('Version 1.4.4 · Catalogue by Cinemeta · '
                           'Streams come from providers you add.'),
                     ),
                   ]),
@@ -504,8 +508,12 @@ class _ProvidersScreenState extends State<ProvidersScreen> {
         builder: (context, _) {
           final providers = Store.instance.providers;
           return ListView(
+            cacheExtent: 800,
             padding: EdgeInsets.fromLTRB(
-                18, MediaQuery.of(context).padding.top + 84, 18, 60),
+                TvController.instance.isTv ? 28 : 18,
+                MediaQuery.of(context).padding.top + 84,
+                TvController.instance.isTv ? 28 : 18,
+                60),
             children: [
               Text(
                 'CineFinder ships with no stream sources. Add your own '
@@ -516,13 +524,12 @@ class _ProvidersScreenState extends State<ProvidersScreen> {
               const SizedBox(height: 16),
               Row(children: [
                 Expanded(
-                  child: TextField(
+                  child: TvTextField(
                     controller: _controller,
                     keyboardType: TextInputType.url,
-                    decoration: const InputDecoration(
-                      hintText: 'https://…/manifest.json',
-                      prefixIcon: Icon(Icons.link),
-                    ),
+                    hintText: 'https://…/manifest.json',
+                    prefixIcon: Icons.link,
+                    onSubmitted: _add,
                   ),
                 ),
                 const SizedBox(width: 10),

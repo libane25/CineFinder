@@ -5,6 +5,7 @@ import '../downloads.dart';
 import '../models.dart';
 import '../playback_settings.dart';
 import '../store.dart';
+import '../tv.dart';
 import '../widgets.dart';
 import 'library.dart';
 import 'player.dart';
@@ -219,9 +220,10 @@ class _DetailScreenState extends State<DetailScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: CustomScrollView(
+        cacheExtent: 900,
         slivers: [
           SliverAppBar(
-            expandedHeight: 340,
+            expandedHeight: TvController.instance.isTv ? 250 : 340,
             pinned: true,
             backgroundColor: kBg.withValues(alpha: 0.85),
             surfaceTintColor: Colors.transparent,
@@ -304,7 +306,8 @@ class _DetailScreenState extends State<DetailScreen> {
 
   Widget _body() {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 18),
+      padding: EdgeInsets.symmetric(
+          horizontal: TvController.instance.isTv ? 36 : 18),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: 8, runSpacing: 8, children: [
           if (item.rating != null)
@@ -320,6 +323,7 @@ class _DetailScreenState extends State<DetailScreen> {
         Row(children: [
           Expanded(
             child: FilledButton.icon(
+              autofocus: TvController.instance.isTv,
               style: FilledButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 15),
                   textStyle: const TextStyle(
