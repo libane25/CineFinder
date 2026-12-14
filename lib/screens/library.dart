@@ -299,6 +299,57 @@ class LibraryScreen extends StatelessWidget {
                         ],
                       ),
                     ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(children: [
+                            const SettingsIcon(Icons.high_quality_rounded),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Preferred quality',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 16)),
+                                  const SizedBox(height: 2),
+                                  Text('Play button picks this quality first',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          color: Colors.white
+                                              .withValues(alpha: 0.6))),
+                                ],
+                              ),
+                            ),
+                          ]),
+                          const SizedBox(height: 12),
+                          SegmentedButton<int>(
+                            showSelectedIcon: false,
+                            style: const ButtonStyle(
+                              padding: WidgetStatePropertyAll(
+                                  EdgeInsets.symmetric(horizontal: 8)),
+                              textStyle: WidgetStatePropertyAll(
+                                  TextStyle(fontSize: 14)),
+                            ),
+                            segments: [
+                              for (final h in kQualityOptions)
+                                ButtonSegment(
+                                    value: h,
+                                    label: Text(qualityHeightLabel(h),
+                                        maxLines: 1, softWrap: false)),
+                            ],
+                            selected: {store.preferredQuality},
+                            onSelectionChanged: (sel) =>
+                                store.setPreferredQuality(sel.first),
+                          ),
+                        ],
+                      ),
+                    ),
                     ListTile(
                       leading: const SettingsIcon(Icons.qr_code_2_rounded),
                       title: const Text('Receive from phone'),

@@ -25,6 +25,7 @@ class Store extends ChangeNotifier {
   String subtitleLanguage = kNoLanguage;
   bool autoplayNext = true;
   int seekSeconds = 10;
+  int preferredQuality = 1080;
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
@@ -48,6 +49,7 @@ class Store extends ChangeNotifier {
     }
     autoplayNext = _prefs.getBool('autoplayNext') ?? true;
     seekSeconds = parseSeekSeconds(_prefs.getInt('seekSeconds'));
+    preferredQuality = parsePreferredQuality(_prefs.getInt('preferredQuality'));
     ready = true;
     notifyListeners();
   }
@@ -172,6 +174,12 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setPreferredQuality(int height) async {
+    preferredQuality = parsePreferredQuality(height);
+    await _prefs.setInt('preferredQuality', preferredQuality);
+    notifyListeners();
+  }
+
   Future<void> setSeekSeconds(int seconds) async {
     seekSeconds = parseSeekSeconds(seconds);
     await _prefs.setInt('seekSeconds', seekSeconds);
@@ -194,6 +202,7 @@ class Store extends ChangeNotifier {
           'subtitleLanguage': subtitleLanguage,
           'autoplayNext': autoplayNext,
           'seekSeconds': seekSeconds,
+          'preferredQuality': preferredQuality,
         },
       };
 
@@ -272,9 +281,14 @@ class Store extends ChangeNotifier {
       if (settings['autoplayNext'] is bool) {
         await setAutoplayNext(settings['autoplayNext'] as bool);
       }
+      if (settings.containsKey('preferredQuality')) {
+        await setPreferredQuality(parsePreferredQuality(
+            settings['preferredQuality'],
+            fallback: preferredQuality));
+      }
       if (settings.containsKey('seekSeconds')) {
-        await setSeekSeconds(parseSeekSeconds(settings['seekSeconds'],
-            fallback: seekSeconds));
+        await setSeekSeconds(
+            parseSeekSeconds(settings['seekSeconds'], fallback: seekSeconds));
       }
     }
 

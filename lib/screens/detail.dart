@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../downloads.dart';
 import '../models.dart';
+import '../playback_settings.dart';
 import '../store.dart';
 import '../widgets.dart';
 import 'library.dart';
@@ -31,6 +32,13 @@ class _DetailScreenState extends State<DetailScreen> {
   String? _streamError;
   List<MetaItem> _moreLikeThis = [];
   int _streamGen = 0;
+  String? _providerFilter;
+  int? _qualityFilter;
+  bool _pendingPlay = false;
+  final _sourcesKey = GlobalKey();
+
+  List<StreamItem> get _allStreams =>
+      _streamsByProvider.values.expand((s) => s).toList();
 
   MetaItem get item => _meta ?? widget.item;
 
@@ -114,6 +122,48 @@ class _DetailScreenState extends State<DetailScreen> {
         _streamError = 'No streams returned by your providers for this title.';
       }
     });
+    if (_pendingPlay) {
+      _pendingPlay = false;
+      _playBest();
+    }
+  }
+
+  /// Stremio-like Play: auto-pick best stream at preferred quality.
+  void _playBest() {
+    if (item.type == 'series' && _selectedEpisodeId == null) {
+      if (_episodes.isEmpty) return;
+      final first = _episodes.first;
+      setState(() {
+        _season = first.season;
+        _selectedEpisodeId = first.id;
+        _pendingPlay = true;
+      });
+      _loadStreams(first.id);
+      return;
+    }
+    if (_loadingStreams) {
+      setState(() => _pendingPlay = true);
+      return;
+    }
+    final best = pickPlayStream(_allStreams,
+        preferredHeight: Store.instance.preferredQuality);
+    if (best == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('No playable source found — check Sources below')));
+      _scrollToSources();
+      return;
+    }
+    final ep = _episodes.where((e) => e.id == _selectedEpisodeId).firstOrNull;
+    _playStream(best,
+        episodeLabel: ep == null ? null : 'S${ep.season} E${ep.number}');
+  }
+
+  void _scrollToSources() {
+    final ctx = _sourcesKey.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(ctx,
+          duration: const Duration(milliseconds: 450), alignment: 0.05);
+    }
   }
 
   void _playStream(StreamItem stream, {String? episodeLabel}) {
@@ -125,6 +175,11 @@ class _DetailScreenState extends State<DetailScreen> {
       return;
     }
     final cont = Store.instance.continueFor(item.id);
+    final resume = cont != null &&
+            (cont.streamUrl == stream.url ||
+                (item.type == 'series' && cont.episodeId == _selectedEpisodeId))
+        ? cont.positionSec
+        : 0;
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -134,12 +189,12 @@ class _DetailScreenState extends State<DetailScreen> {
               episodeLabel == null ? item.name : '${item.name} · $episodeLabel',
           meta: item,
           episodeId: _selectedEpisodeId,
-          startPositionSec:
-              cont?.streamUrl == stream.url ? cont!.positionSec : 0,
+          startPositionSec: resume,
           subtitleOptions: _subtitleOptions,
           episodes: _episodes,
           providerName: stream.providerName,
           streamQuality: stream.quality,
+          alternatives: _allStreams,
         ),
       ),
     );
@@ -166,7 +221,7 @@ class _DetailScreenState extends State<DetailScreen> {
       body: CustomScrollView(
         slivers: [
           SliverAppBar(
-            expandedHeight: 300,
+            expandedHeight: 340,
             pinned: true,
             backgroundColor: kBg.withValues(alpha: 0.85),
             surfaceTintColor: Colors.transparent,
@@ -188,6 +243,22 @@ class _DetailScreenState extends State<DetailScreen> {
                     ),
                   ),
                 ),
+                Positioned(
+                  left: 18,
+                  right: 18,
+                  bottom: 14,
+                  child: item.logo != null && item.logo!.isNotEmpty
+                      ? Align(
+                          alignment: Alignment.bottomLeft,
+                          child: Image.network(item.logo!,
+                              height: 72,
+                              width: 260,
+                              fit: BoxFit.contain,
+                              alignment: Alignment.bottomLeft,
+                              errorBuilder: (_, __, ___) => _backdropTitle()),
+                        )
+                      : _backdropTitle(),
+                ),
               ]),
             ),
           ),
@@ -198,42 +269,86 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
+  Widget _backdropTitle() => Text(item.name,
+      maxLines: 2,
+      style: const TextStyle(
+          fontSize: 32,
+          fontWeight: FontWeight.w900,
+          shadows: [Shadow(color: Colors.black, blurRadius: 12)]));
+
+  Widget _chip(String label, {IconData? icon}) => Chip(
+        avatar: icon == null ? null : Icon(icon, size: 15, color: kAccent),
+        label: Text(label, style: const TextStyle(fontSize: 12.5)),
+        visualDensity: VisualDensity.compact,
+        backgroundColor: Colors.white.withValues(alpha: 0.08),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+      );
+
+  Widget _peopleRow(String label, List<String> people) {
+    if (people.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label,
+            style: TextStyle(
+                fontWeight: FontWeight.w800,
+                color: Colors.white.withValues(alpha: 0.65))),
+        const SizedBox(height: 8),
+        Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [for (final p in people.take(10)) _chip(p)]),
+      ]),
+    );
+  }
+
   Widget _body() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 18),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          PosterImage(url: item.posterLarge, width: 104, height: 156),
-          const SizedBox(width: 16),
-          Expanded(
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(item.name,
-                  style: const TextStyle(
-                      fontSize: 26, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 8),
-              Wrap(spacing: 12, runSpacing: 4, children: [
-                if (item.rating != null)
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    const Icon(Icons.star, size: 16, color: Color(0xFFFACC15)),
-                    const SizedBox(width: 4),
-                    Text('${item.rating!.toStringAsFixed(1)} IMDb',
-                        style: const TextStyle(fontWeight: FontWeight.w700)),
-                  ]),
-                if (item.yearLabel.isNotEmpty) Text(item.yearLabel),
-                if (item.runtime != null) Text(item.runtime!),
-                Text(item.type == 'series' ? 'Series' : 'Movie'),
-              ]),
-              if (item.genres.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(item.genres.join(' · '),
-                    style:
-                        TextStyle(color: Colors.white.withValues(alpha: 0.7))),
-              ],
-            ]),
-          ),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          if (item.rating != null)
+            _chip('${item.rating!.toStringAsFixed(1)} IMDb',
+                icon: Icons.star_rounded),
+          if (item.yearLabel.isNotEmpty) _chip(item.yearLabel),
+          if (item.runtime != null && item.runtime!.isNotEmpty)
+            _chip(item.runtime!, icon: Icons.schedule_rounded),
+          _chip(item.type == 'series' ? 'Series' : 'Movie'),
+          for (final g in item.genres) _chip(g),
         ]),
         const SizedBox(height: 18),
+        Row(children: [
+          Expanded(
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 15),
+                  textStyle: const TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.w800)),
+              onPressed: _loadingStreams && !_pendingPlay ? null : _playBest,
+              icon: _loadingStreams
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2.5, color: Colors.white))
+                  : const Icon(Icons.play_arrow_rounded, size: 28),
+              label: Text(_loadingStreams
+                  ? 'Finding source…'
+                  : 'Play · ${qualityHeightLabel(Store.instance.preferredQuality)}'),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Glass(
+            radius: 999,
+            child: TextButton.icon(
+              onPressed: _scrollToSources,
+              icon: const Icon(Icons.list_rounded, color: Colors.white),
+              label:
+                  const Text('Sources', style: TextStyle(color: Colors.white)),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 12),
         Row(children: [
           AnimatedBuilder(
             animation: Store.instance,
@@ -266,16 +381,9 @@ class _DetailScreenState extends State<DetailScreen> {
               style: TextStyle(
                   height: 1.45, color: Colors.white.withValues(alpha: 0.88))),
         ],
-        if (item.director.isNotEmpty) ...[
-          const SizedBox(height: 14),
-          Text('Director: ${item.director.join(', ')}',
-              style: TextStyle(color: Colors.white.withValues(alpha: 0.7))),
-        ],
-        if (item.cast.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Text('Cast: ${item.cast.take(8).join(', ')}',
-              style: TextStyle(color: Colors.white.withValues(alpha: 0.7))),
-        ],
+        _peopleRow('Director', item.director),
+        _peopleRow('Cast', item.cast),
+        _peopleRow('Writer', item.writer),
         if (_loadingMeta)
           const Padding(
             padding: EdgeInsets.all(32),
@@ -352,57 +460,118 @@ class _DetailScreenState extends State<DetailScreen> {
 
   Widget _streamsSection() {
     final providers = Store.instance.providers.where((p) => p.hasStreams);
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('Streams',
-          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 12),
-      if (providers.isEmpty)
-        Glass(
-          padding: const EdgeInsets.all(18),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('No stream providers yet',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-            const SizedBox(height: 6),
-            Text(
-              'Add your own Stremio add-on providers to get streams. '
-              'One-tap official add-ons are in Providers.',
-              style: TextStyle(color: Colors.white.withValues(alpha: 0.7)),
+    final qualities = _allStreams
+        .map((s) => s.qualityHeight)
+        .whereType<int>()
+        .toSet()
+        .toList()
+      ..sort((a, b) => b.compareTo(a));
+    bool visible(StreamItem s) =>
+        (_providerFilter == null || s.providerName == _providerFilter) &&
+        (_qualityFilter == null || s.qualityHeight == _qualityFilter);
+    return Column(
+        key: _sourcesKey,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Sources',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 12),
+          if (_streamsByProvider.length > 1) ...[
+            SizedBox(
+              height: 40,
+              child: ListView(scrollDirection: Axis.horizontal, children: [
+                ChoiceChip(
+                    label: const Text('All providers'),
+                    selected: _providerFilter == null,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _providerFilter = null)),
+                for (final name in _streamsByProvider.keys) ...[
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                      label: Text(name),
+                      selected: _providerFilter == name,
+                      showCheckmark: false,
+                      onSelected: (_) =>
+                          setState(() => _providerFilter = name)),
+                ],
+              ]),
             ),
-            const SizedBox(height: 14),
-            FilledButton(
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const ProvidersScreen()),
-              ).then((_) {
-                if (item.type == 'movie') _loadStreams(item.id);
-              }),
-              child: const Text('Add providers'),
+            const SizedBox(height: 8),
+          ],
+          if (qualities.length > 1) ...[
+            SizedBox(
+              height: 40,
+              child: ListView(scrollDirection: Axis.horizontal, children: [
+                ChoiceChip(
+                    label: const Text('All qualities'),
+                    selected: _qualityFilter == null,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _qualityFilter = null)),
+                for (final q in qualities) ...[
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                      label: Text(qualityHeightLabel(q)),
+                      selected: _qualityFilter == q,
+                      showCheckmark: false,
+                      onSelected: (_) => setState(() => _qualityFilter = q)),
+                ],
+              ]),
             ),
-          ]),
-        )
-      else if (item.type == 'series' && _selectedEpisodeId == null)
-        Text('Pick an episode to load its streams.',
-            style: TextStyle(color: Colors.white.withValues(alpha: 0.65)))
-      else if (_loadingStreams)
-        const Padding(
-          padding: EdgeInsets.all(28),
-          child: Center(child: CircularProgressIndicator(color: kAccent)),
-        )
-      else if (_streamError != null)
-        Text(_streamError!,
-            style: TextStyle(color: Colors.white.withValues(alpha: 0.65)))
-      else
-        for (final entry in _streamsByProvider.entries) ...[
-          Padding(
-            padding: const EdgeInsets.only(top: 10, bottom: 8),
-            child: Text(entry.key,
-                style: const TextStyle(
-                    fontWeight: FontWeight.w800, color: kAccent)),
-          ),
-          for (final stream in entry.value) _streamCard(stream),
-        ],
-    ]);
+            const SizedBox(height: 8),
+          ],
+          if (providers.isEmpty)
+            Glass(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('No stream providers yet',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 16)),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Add your own Stremio add-on providers to get streams. '
+                      'One-tap official add-ons are in Providers.',
+                      style:
+                          TextStyle(color: Colors.white.withValues(alpha: 0.7)),
+                    ),
+                    const SizedBox(height: 14),
+                    FilledButton(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const ProvidersScreen()),
+                      ).then((_) {
+                        if (item.type == 'movie') _loadStreams(item.id);
+                      }),
+                      child: const Text('Add providers'),
+                    ),
+                  ]),
+            )
+          else if (item.type == 'series' && _selectedEpisodeId == null)
+            Text('Pick an episode to load its streams.',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.65)))
+          else if (_loadingStreams)
+            const Padding(
+              padding: EdgeInsets.all(28),
+              child: Center(child: CircularProgressIndicator(color: kAccent)),
+            )
+          else if (_streamError != null)
+            Text(_streamError!,
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.65)))
+          else
+            for (final entry in _streamsByProvider.entries)
+              if (entry.value.any(visible)) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 10, bottom: 8),
+                  child: Text(entry.key,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800, color: kAccent)),
+                ),
+                for (final stream in entry.value.where(visible))
+                  _streamCard(stream),
+              ],
+        ]);
   }
 
   Widget _streamCard(StreamItem stream) {
@@ -439,12 +608,10 @@ class _DetailScreenState extends State<DetailScreen> {
                 visualDensity: VisualDensity.compact,
               ),
         onTap: () {
-          final ep = _episodes
-              .where((e) => e.id == _selectedEpisodeId)
-              .firstOrNull;
+          final ep =
+              _episodes.where((e) => e.id == _selectedEpisodeId).firstOrNull;
           _playStream(stream,
-              episodeLabel:
-                  ep == null ? null : 'S${ep.season} E${ep.number}');
+              episodeLabel: ep == null ? null : 'S${ep.season} E${ep.number}');
         },
       ),
     );

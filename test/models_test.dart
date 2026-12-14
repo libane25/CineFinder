@@ -133,4 +133,21 @@ https://x/two.m3u8
     });
     expect(c.positionSec, 90);
   });
+
+  test('writer + quality height parse', () {
+    final m = MetaItem.fromJson({
+      'id': 'tt1',
+      'type': 'movie',
+      'name': 'X',
+      'director': ['D'],
+      'writer': 'W',
+      'cast': ['C'],
+    });
+    expect(m.writer, ['W']);
+    expect(m.toJson()['writer'], ['W']);
+    const s =
+        StreamItem(providerName: 'A', name: 'Movie 2K', url: 'https://x/a.mkv');
+    expect(s.qualityHeight, 1440);
+    expect(s.qualityLabel, '2K');
+  });
 }

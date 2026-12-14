@@ -36,6 +36,7 @@ class PlayerScreen extends StatefulWidget {
   final List<Episode> episodes;
   final String? providerName;
   final String? streamQuality;
+  final List<StreamItem> alternatives;
 
   const PlayerScreen({
     super.key,
@@ -48,6 +49,7 @@ class PlayerScreen extends StatefulWidget {
     this.episodes = const [],
     this.providerName,
     this.streamQuality,
+    this.alternatives = const [],
   });
 
   @override
@@ -82,6 +84,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   late String _title;
   String? _episodeId;
   late List<SubtitleOption> _subtitleOptions;
+  String? _providerName;
+  String? _streamQuality;
+  Duration? _pendingSeek;
+  String? _switchFromUrl;
+  Duration _switchFromPosition = Duration.zero;
   Tracks _tracks = const Tracks();
   bool _appliedTrackPrefs = false;
   bool _externalAssActive = false;
@@ -111,6 +118,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _title = widget.title;
     _episodeId = widget.episodeId;
     _subtitleOptions = widget.subtitleOptions;
+    _providerName = widget.providerName;
+    _streamQuality = widget.streamQuality;
     _player = Player();
     _controller = VideoController(_player);
     SystemChrome.setPreferredOrientations(
@@ -129,13 +138,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
     _subs.add(_player.stream.duration.listen((v) async {
       if (mounted) setState(() => _duration = v);
-      if (!_seekedToStart && v > Duration.zero && widget.startPositionSec > 5) {
+      if (_pendingSeek != null && v > Duration.zero) {
+        final target = _pendingSeek!;
+        _pendingSeek = null;
+        _switchFromUrl = null;
+        await _player.seek(target);
+      } else if (!_seekedToStart &&
+          v > Duration.zero &&
+          widget.startPositionSec > 5) {
         _seekedToStart = true;
         await _player.seek(Duration(seconds: widget.startPositionSec));
       }
     }));
     _subs.add(_player.stream.error.listen((e) {
-      if (mounted) _showIndicator('Playback error: $e');
+      if (!mounted) return;
+      if (_switchFromUrl != null) {
+        final back = _switchFromUrl!;
+        _switchFromUrl = null;
+        _pendingSeek = _switchFromPosition;
+        setState(() => _url = back);
+        _player.open(Media(back));
+        _showIndicator('Quality switch failed — back to previous source');
+      } else {
+        _showIndicator('Playback error — use Sources to pick another');
+      }
     }));
     _subs.add(_player.stream.tracks.listen(_onTracks));
     _subs.add(_player.stream.completed.listen((done) {
@@ -267,8 +293,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ]);
       final best = pickBestStream(
         results.expand((s) => s).toList(),
-        providerName: widget.providerName,
-        quality: widget.streamQuality,
+        providerName: _providerName,
+        quality: _streamQuality,
+        preferredHeight: Store.instance.preferredQuality,
       );
       final subProviders =
           Store.instance.providers.where((p) => p.hasSubtitles).toList();
@@ -319,6 +346,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _title =
           '${widget.meta?.name ?? _title} · S${next.season} E${next.number}';
       _subtitleOptions = _nextSubs;
+      _providerName = stream.providerName;
+      _streamQuality = stream.quality;
       _nextEpisode = null;
       _nextStream = null;
       _nextError = null;
@@ -601,6 +630,70 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  List<StreamItem> get _qualityOptions =>
+      qualityOptionsFor(widget.alternatives, providerName: _providerName);
+
+  void _switchQuality(StreamItem stream) {
+    if (stream.url == null || stream.url == _url) return;
+    _switchFromUrl = _url;
+    _switchFromPosition = _position;
+    _pendingSeek = _position;
+    _save();
+    setState(() {
+      _url = stream.url!;
+      _providerName = stream.providerName;
+      _streamQuality = stream.quality;
+      _appliedTrackPrefs = false;
+      _externalAssActive = false;
+      _cues = const [];
+      _subtitleLabel = null;
+      _buffering = true;
+    });
+    _player.open(Media(_url));
+    _autoLoadPreferredSubtitle();
+    _showIndicator('Quality: ${stream.qualityLabel}');
+    _scheduleHide();
+  }
+
+  void _qualityMenu() {
+    final options = _qualityOptions;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: kSurface,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const ListTile(
+              title: Text('Quality',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18))),
+          for (final s in options)
+            ListTile(
+              leading: const SettingsIcon(Icons.high_quality_rounded),
+              title: Text(s.qualityLabel),
+              subtitle: Text(s.headline),
+              trailing: s.url == _url
+                  ? const Icon(Icons.check, color: kAccent)
+                  : null,
+              onTap: () {
+                Navigator.pop(ctx);
+                _switchQuality(s);
+              },
+            ),
+          ListTile(
+            leading: const SettingsIcon(Icons.list_rounded),
+            title: const Text('All sources'),
+            subtitle: const Text('Back to the source list'),
+            onTap: () {
+              Navigator.pop(ctx);
+              Navigator.pop(context);
+            },
+          ),
+        ]),
+      ),
+    );
+  }
+
   void _aspectMenu() {
     showModalBottomSheet<void>(
       context: context,
@@ -802,6 +895,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               style: const TextStyle(
                                   fontWeight: FontWeight.w700, fontSize: 16)),
                         ),
+                        if (_qualityOptions.length > 1)
+                          TextButton(
+                            onPressed: _qualityMenu,
+                            child: Text(
+                                _streamQuality ??
+                                    _qualityOptions.first.qualityLabel,
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800)),
+                          ),
                         TextButton(
                           onPressed: _aspectMenu,
                           child: Text(_aspect,

@@ -27,6 +27,7 @@ class MetaItem {
   final String? runtime;
   final List<String> cast;
   final List<String> director;
+  final List<String> writer;
   final String? imdbId;
 
   const MetaItem({
@@ -44,6 +45,7 @@ class MetaItem {
     this.runtime,
     this.cast = const [],
     this.director = const [],
+    this.writer = const [],
     this.imdbId,
   });
 
@@ -68,6 +70,9 @@ class MetaItem {
       director: j['director'] is List
           ? _strList(j['director'])
           : (_s(j['director']) == null ? const [] : [_s(j['director'])!]),
+      writer: j['writer'] is List
+          ? _strList(j['writer'])
+          : (_s(j['writer']) == null ? const [] : [_s(j['writer'])!]),
       imdbId: _s(j['imdb_id']) ?? _s(j['id']),
     );
   }
@@ -87,6 +92,7 @@ class MetaItem {
         'runtime': runtime,
         'cast': cast,
         'director': director,
+        'writer': writer,
         'imdb_id': imdbId,
       };
 
@@ -210,11 +216,39 @@ class StreamItem {
   String get _haystack => '${name ?? ''} ${title ?? ''} ${description ?? ''}';
 
   String? get quality {
-    final m = RegExp(r'(2160p|1080p|720p|480p|360p|4K|UHD|HDR|CAM|TS)',
+    final m = RegExp(r'(2160p|1440p|1080p|720p|480p|360p|4K|2K|UHD|HDR|CAM|TS)',
             caseSensitive: false)
         .firstMatch(_haystack);
     return m?.group(1)?.toUpperCase();
   }
+
+  /// Vertical resolution for quality picking/switching, null if unknown.
+  int? get qualityHeight {
+    final m = RegExp(r'(2160|1440|1080|720|480|360)p', caseSensitive: false)
+        .firstMatch(_haystack);
+    if (m != null) return int.parse(m.group(1)!);
+    if (RegExp(r'\b(4K|UHD)\b', caseSensitive: false).hasMatch(_haystack)) {
+      return 2160;
+    }
+    if (RegExp(r'\b2K\b', caseSensitive: false).hasMatch(_haystack)) {
+      return 1440;
+    }
+    return null;
+  }
+
+  String get qualityLabel {
+    final h = qualityHeight;
+    if (h == 2160) return '4K';
+    if (h == 1440) return '2K';
+    if (h != null) return '${h}p';
+    return quality ?? 'Auto';
+  }
+
+  bool get isCamLike =>
+      RegExp(r'\b(CAM|HDCAM|TS|TELESYNC)\b', caseSensitive: false)
+          .hasMatch(_haystack);
+
+  int get seeders => int.tryParse(seedersText?.replaceAll(',', '') ?? '') ?? 0;
 
   String? get sizeText {
     final m = RegExp(r'(\d+(?:\.\d+)?)\s*(GB|MB|GiB|MiB)', caseSensitive: false)

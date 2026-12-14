@@ -61,8 +61,7 @@ void main() {
       StreamItem.fromJson('Mine', {'url': 'https://x/c.mkv', 'name': '1080p'}),
       StreamItem.fromJson('Mine', {'infoHash': 'abc', 'name': '1080p'}),
     ];
-    expect(
-        pickBestStream(streams, providerName: 'Mine', quality: '1080P')?.url,
+    expect(pickBestStream(streams, providerName: 'Mine', quality: '1080P')?.url,
         'https://x/c.mkv');
     expect(pickBestStream([streams.last]), isNull);
   });
@@ -91,8 +90,7 @@ void main() {
     expect(store.subtitleLanguage, 'en');
     expect(store.autoplayNext, isFalse);
     expect(store.seekSeconds, 30);
-    final settings =
-        store.exportPayload()['settings'] as Map<String, dynamic>;
+    final settings = store.exportPayload()['settings'] as Map<String, dynamic>;
     expect(settings['audioLanguage'], 'sv');
     expect(settings['seekSeconds'], 30);
     // Invalid values are ignored, not crashing.
@@ -113,11 +111,41 @@ void main() {
   });
 
   test('search merge interleaves and dedupes (Young Sheldon case)', () {
-    const movie = MetaItem(id: 'tt35002927', type: 'movie', name: 'Savvy Sheldon');
+    const movie =
+        MetaItem(id: 'tt35002927', type: 'movie', name: 'Savvy Sheldon');
     const series =
         MetaItem(id: 'tt6226232', type: 'series', name: 'Young Sheldon');
     final merged = SearchScreen.mergeResults([movie], [series, series]);
-    expect(merged.map((m) => m.name),
-        ['Savvy Sheldon', 'Young Sheldon']);
+    expect(merged.map((m) => m.name), ['Savvy Sheldon', 'Young Sheldon']);
+  });
+
+  test('Play pick prefers 1080p, then highest below, then lowest above', () {
+    StreamItem s(String q, {String p = 'A', bool hash = false}) => StreamItem(
+        providerName: p,
+        name: q,
+        url: hash ? null : 'https://x/$p-$q.mkv',
+        infoHash: hash ? 'abc' : null);
+    expect(
+        pickPlayStream([s('720p'), s('1080p'), s('2160p')])!.quality, '1080P');
+    expect(pickPlayStream([s('480p'), s('720p'), s('2160p')])!.quality, '720P');
+    expect(pickPlayStream([s('2160p'), s('1440p')])!.quality, '1440P');
+    expect(
+        pickPlayStream([s('720p'), s('2160p')], preferredHeight: 2160)!.quality,
+        '2160P');
+    expect(pickPlayStream([s('1080p', hash: true)]), isNull);
+    expect(pickPlayStream([s('1080p CAM'), s('720p')])!.quality, '720P');
+  });
+
+  test('quality options: one per height, same provider only', () {
+    StreamItem s(String q, String p) =>
+        StreamItem(providerName: p, name: q, url: 'https://x/$p-$q.mkv');
+    final opts = qualityOptionsFor(
+        [s('720p', 'A'), s('1080p', 'A'), s('1080p', 'A'), s('2160p', 'B')],
+        providerName: 'A');
+    expect(opts.map((e) => e.qualityHeight), [720, 1080]);
+    expect(parsePreferredQuality(1440), 1440);
+    expect(parsePreferredQuality(999), 1080);
+    expect(qualityHeightLabel(2160), '4K');
+    expect(qualityHeightLabel(1440), '2K');
   });
 }

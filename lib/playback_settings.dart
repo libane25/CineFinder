@@ -59,7 +59,8 @@ String? normalizeLanguage(String? raw) {
   if (v.isEmpty) return null;
   final primary = v.split(RegExp(r'[-_]')).first;
   for (final l in kLanguages) {
-    if (l.code == primary || l.aliases.contains(primary) ||
+    if (l.code == primary ||
+        l.aliases.contains(primary) ||
         l.aliases.contains(v)) {
       return l.code;
     }
@@ -114,12 +115,80 @@ Episode? nextEpisodeAfter(List<Episode> episodes, String? currentId) {
   return episodes[i + 1];
 }
 
-/// Best direct stream for autoplay: same provider first, then same
-/// quality, then any direct stream. Hash-only streams never auto-pick.
+const kQualityOptions = [720, 1080, 1440, 2160];
+
+String qualityHeightLabel(int h) => h == 2160
+    ? '4K'
+    : h == 1440
+        ? '2K'
+        : '${h}p';
+
+int parsePreferredQuality(dynamic v, {int fallback = 1080}) {
+  final n = v is num ? v.toInt() : int.tryParse(v?.toString() ?? '');
+  return kQualityOptions.contains(n) ? n! : fallback;
+}
+
+/// Rank: exact preferred height, then highest at/below it, then lowest
+/// above it; unknown quality last. CAM/TS penalised, seeders break ties.
+int _qualityRank(StreamItem s, int preferredHeight) {
+  final h = s.qualityHeight;
+  if (h == null) return 100000;
+  if (h == preferredHeight) return 0;
+  if (h < preferredHeight) return preferredHeight - h;
+  return 10000 + (h - preferredHeight);
+}
+
+int _compareStreams(StreamItem a, StreamItem b, int preferredHeight) {
+  final cam = (a.isCamLike ? 1 : 0).compareTo(b.isCamLike ? 1 : 0);
+  if (cam != 0) return cam;
+  final rank = _qualityRank(a, preferredHeight)
+      .compareTo(_qualityRank(b, preferredHeight));
+  if (rank != 0) return rank;
+  return b.seeders.compareTo(a.seeders);
+}
+
+/// Stremio-like Play pick: best direct stream at the preferred quality
+/// (default 1080p). Hash-only streams never auto-pick.
+StreamItem? pickPlayStream(
+  List<StreamItem> streams, {
+  int preferredHeight = 1080,
+  String? providerName,
+}) {
+  var direct = streams.where((s) => s.isDirect).toList();
+  if (providerName != null) {
+    final same = direct.where((s) => s.providerName == providerName).toList();
+    if (same.isNotEmpty) direct = same;
+  }
+  if (direct.isEmpty) return null;
+  direct.sort((a, b) => _compareStreams(a, b, preferredHeight));
+  return direct.first;
+}
+
+/// One best stream per quality height from the same provider, for the
+/// in-player quality menu. Sorted ascending by height.
+List<StreamItem> qualityOptionsFor(
+  List<StreamItem> streams, {
+  required String? providerName,
+}) {
+  final byHeight = <int, StreamItem>{};
+  for (final s in streams.where((s) => s.isDirect)) {
+    if (providerName != null && s.providerName != providerName) continue;
+    final h = s.qualityHeight;
+    if (h == null) continue;
+    final cur = byHeight[h];
+    if (cur == null || _compareStreams(s, cur, h) < 0) byHeight[h] = s;
+  }
+  final heights = byHeight.keys.toList()..sort();
+  return [for (final h in heights) byHeight[h]!];
+}
+
+/// Best direct stream for autoplay: same provider first, then preferred
+/// quality. Hash-only streams never auto-pick.
 StreamItem? pickBestStream(
   List<StreamItem> streams, {
   String? providerName,
   String? quality,
+  int preferredHeight = 1080,
 }) {
   final direct = streams.where((s) => s.isDirect).toList();
   if (direct.isEmpty) return null;
@@ -130,7 +199,10 @@ StreamItem? pickBestStream(
     return v;
   }
 
-  direct.sort((a, b) => score(b).compareTo(score(a)));
+  direct.sort((a, b) {
+    final byScore = score(b).compareTo(score(a));
+    return byScore != 0 ? byScore : _compareStreams(a, b, preferredHeight);
+  });
   return direct.first;
 }
 
