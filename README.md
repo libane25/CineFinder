@@ -26,4 +26,4 @@ flutter build ios --release --no-codesign --build-name=1.0.0 --build-number=1  #
 Android release signing uses `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` env / GitHub secrets `CINEFINDER_*`.
 
 ## License
-MIT (see LICENSE).
+GPL-3.0 (see LICENSE).
