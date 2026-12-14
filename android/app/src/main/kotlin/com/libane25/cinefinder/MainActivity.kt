@@ -90,7 +90,11 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "startDownloadService" -> {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        val uiMode2 = getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
+                        val onTv = uiMode2.currentModeType ==
+                            Configuration.UI_MODE_TYPE_TELEVISION ||
+                            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                        if (!onTv && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
                             PackageManager.PERMISSION_GRANTED
                         ) {
@@ -105,10 +109,15 @@ class MainActivity : FlutterActivity() {
                             putExtra("text", args?.get("text")?.toString())
                             putExtra("percent", (args?.get("percent") as? Number)?.toInt() ?: -1)
                         }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            startForegroundService(intent)
-                        } else {
-                            startService(intent)
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                startForegroundService(intent)
+                            } else {
+                                startService(intent)
+                            }
+                        } catch (_: Exception) {
+                            // TV / restricted background: download continues
+                            // in-process without the service.
                         }
                         result.success(null)
                     }

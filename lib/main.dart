@@ -13,10 +13,12 @@ import 'widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
-  await Store.instance.init();
-  await TvController.instance.init(Store.instance.tvMode);
-  await DownloadManager.instance.init();
+  // Never let a native/plugin failure blank the app (TV boxes especially):
+  // each init is guarded and the UI always starts.
+  try { MediaKit.ensureInitialized(); } catch (_) {}
+  try { await Store.instance.init(); } catch (_) {}
+  try { await TvController.instance.init(Store.instance.tvMode); } catch (_) {}
+  try { await DownloadManager.instance.init(); } catch (_) {}
   runApp(const CineFinderApp());
 }
 
