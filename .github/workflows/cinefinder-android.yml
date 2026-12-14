@@ -47,7 +47,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.CINEFINDER_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.CINEFINDER_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.CINEFINDER_KEY_PASSWORD }}
-        run: flutter build apk --release --target-platform android-arm64 --build-number=$((1000 + GITHUB_RUN_NUMBER))
+        run: flutter build apk --release --target-platform android-arm,android-arm64 --build-number=$((1000 + GITHUB_RUN_NUMBER))
       - uses: actions/upload-artifact@v4
         with:
           name: CineFinder-Android-APK
