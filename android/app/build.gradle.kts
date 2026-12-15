@@ -27,6 +27,22 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "CineFinder"
+    }
+
+    // Kids-only APK: separate install (own data), same design/code,
+    // entrypoint lib/main_kids.dart locks the age<=13 filter on.
+    // Build: flutter build apk --flavor kids -t lib/main_kids.dart
+    flavorDimensions += "edition"
+    productFlavors {
+        create("standard") {
+            dimension = "edition"
+        }
+        create("kids") {
+            dimension = "edition"
+            applicationId = "com.libane25.cinefinder.kids"
+            manifestPlaceholders["appLabel"] = "CineFinder Kids"
+        }
     }
 
     // Permanent release signing: CI provides the keystore via env vars

@@ -853,6 +853,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       streamUrl: _url.startsWith('http') ? _url : null,
       episodeId: _episodeId,
       updatedAt: DateTime.now().millisecondsSinceEpoch,
+      genres: meta.genres,
+      certification: meta.certification,
     ));
   }
 

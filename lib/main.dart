@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'downloads.dart';
+import 'kids.dart';
 import 'screens/downloads_screen.dart';
 import 'screens/home.dart';
 import 'screens/library.dart';
@@ -37,7 +38,7 @@ class CineFinderApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'CineFinder',
+      title: kKidsMode ? 'CineFinder Kids' : 'CineFinder',
       debugShowCheckedModeBanner: false,
       theme: cineTheme(),
       home: const Shell(),

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'kids.dart';
 import 'models.dart';
 
 /// Cinemeta catalogue + user-added Stremio add-on providers.
@@ -55,15 +56,24 @@ class Api {
     int skip = 0,
     String? search,
   }) async {
-    final data = await _getJson(
-        catalogUrl(type, catalogId, genre: genre, skip: skip, search: search));
-    final metasRaw = data is Map ? data['metas'] : null;
-    final metas = metasRaw is List ? metasRaw : const [];
-    return metas
-        .whereType<Map>()
-        .map((m) => MetaItem.fromJson(Map<String, dynamic>.from(m)))
-        .where((m) => m.id.isNotEmpty)
-        .toList();
+    // Kids build: page deeper so rows still fill after the age<=13
+    // filter removes most of a general catalogue page.
+    final out = <MetaItem>[];
+    final seen = <String>{};
+    for (var page = 0; page < (kKidsMode ? 4 : 1); page++) {
+      final data = await _getJson(catalogUrl(type, catalogId,
+          genre: genre, skip: skip + page * 100, search: search));
+      final metasRaw = data is Map ? data['metas'] : null;
+      final metas = metasRaw is List ? metasRaw : const [];
+      final items = metas
+          .whereType<Map>()
+          .map((m) => MetaItem.fromJson(Map<String, dynamic>.from(m)))
+          .where((m) => m.id.isNotEmpty && seen.add(m.id))
+          .toList();
+      out.addAll(kidsFilter(items));
+      if (!kKidsMode || items.isEmpty || out.length >= 40) break;
+    }
+    return out;
   }
 
   static Future<({MetaItem meta, List<Episode> episodes})> meta(

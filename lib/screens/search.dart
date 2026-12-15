@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../kids.dart';
 import '../tv.dart';
 import '../models.dart';
 import '../widgets.dart';
@@ -28,18 +29,20 @@ class SearchScreen extends StatefulWidget {
 }
 
 class _SearchScreenState extends State<SearchScreen> {
-  static const _genres = [
-    'All',
-    'Action',
-    'Comedy',
-    'Drama',
-    'Sci-Fi',
-    'Horror',
-    'Animation',
-    'Crime',
-    'Romance',
-    'Thriller',
-  ];
+  static final _genres = kKidsMode
+      ? const ['All', 'Animation', 'Family', 'Comedy', 'Adventure', 'Fantasy']
+      : const [
+          'All',
+          'Action',
+          'Comedy',
+          'Drama',
+          'Sci-Fi',
+          'Horror',
+          'Animation',
+          'Crime',
+          'Romance',
+          'Thriller',
+        ];
   final _controller = TextEditingController();
   Timer? _debounce;
   bool _loading = false;

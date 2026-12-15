@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'kids.dart';
 import 'models.dart';
 import 'playback_settings.dart';
 
@@ -30,10 +31,11 @@ class Store extends ChangeNotifier {
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
-    myList = _readMetas('myList');
-    history = _readMetas('history');
+    myList = kidsFilter(_readMetas('myList'));
+    history = kidsFilter(_readMetas('history'));
     continueWatching = _readList('continueWatching')
         .map((j) => ContinueEntry.fromJson(j))
+        .where((e) => !kKidsMode || isKidsSafeContinue(e))
         .toList()
       ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     providers =
@@ -240,14 +242,14 @@ class Store extends ChangeNotifier {
     }
     for (final j in listOf('myList')) {
       final item = MetaItem.fromJson(j);
-      if (item.id.isNotEmpty && !inMyList(item.id)) {
+      if (item.id.isNotEmpty && !inMyList(item.id) && (!kKidsMode || isKidsSafe(item))) {
         myList.add(item);
         counts['myList'] = counts['myList']! + 1;
       }
     }
     for (final j in listOf('history')) {
       final item = MetaItem.fromJson(j);
-      if (item.id.isNotEmpty && !history.any((e) => e.id == item.id)) {
+      if (item.id.isNotEmpty && !history.any((e) => e.id == item.id) && (!kKidsMode || isKidsSafe(item))) {
         history.add(item);
         counts['history'] = counts['history']! + 1;
       }
@@ -255,6 +257,7 @@ class Store extends ChangeNotifier {
     if (history.length > 60) history = history.sublist(0, 60);
     for (final j in listOf('continueWatching')) {
       final entry = ContinueEntry.fromJson(j);
+      if (kKidsMode && !isKidsSafeContinue(entry)) continue;
       final existing = continueFor(entry.id);
       if (existing == null) {
         continueWatching.add(entry);
@@ -268,7 +271,7 @@ class Store extends ChangeNotifier {
     continueWatching.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
 
     final incomingM3u = (payload['m3uUrl'] ?? '').toString().trim();
-    if (incomingM3u.isNotEmpty && incomingM3u != m3uUrl) {
+    if (!kKidsMode && incomingM3u.isNotEmpty && incomingM3u != m3uUrl) {
       m3uUrl = incomingM3u;
       await _prefs.setString('m3uUrl', m3uUrl);
       counts['liveTv'] = 1;

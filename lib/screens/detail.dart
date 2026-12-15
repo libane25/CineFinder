@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../kids.dart';
 import '../downloads.dart';
 import '../models.dart';
 import '../playback_settings.dart';
@@ -140,6 +141,14 @@ class _DetailScreenState extends State<DetailScreen> {
     try {
       final result = await Api.meta(widget.item.type, widget.item.id);
       if (!mounted) return;
+      if (kKidsMode && !isKidsSafe(result.meta)) {
+        setState(() {
+          _meta = result.meta;
+          _loadingMeta = false;
+          _streamError = 'Not available in CineFinder Kids.';
+        });
+        return;
+      }
       setState(() {
         _meta = result.meta;
         _episodes = result.episodes;
@@ -178,6 +187,7 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 
   Future<void> _loadStreams(String streamId) async {
+    if (kKidsMode && !isKidsSafe(item)) return;
     final gen = ++_streamGen;
     final providers =
         Store.instance.providers.where((p) => p.hasStreams).toList();

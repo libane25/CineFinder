@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../kids.dart';
 import '../models.dart';
 import '../store.dart';
 import '../tv.dart';
@@ -41,16 +42,18 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  static const _genres = [
-    'Action',
-    'Comedy',
-    'Drama',
-    'Sci-Fi',
-    'Horror',
-    'Animation',
-    'Crime',
-    'Romance',
-  ];
+  static final _genres = kKidsMode
+      ? ['Animation', 'Family', 'Comedy', 'Adventure', 'Fantasy', 'Sci-Fi']
+      : [
+          'Action',
+          'Comedy',
+          'Drama',
+          'Sci-Fi',
+          'Horror',
+          'Animation',
+          'Crime',
+          'Romance',
+        ];
 
   bool _loading = true;
   String? _error;

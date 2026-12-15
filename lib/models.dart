@@ -29,6 +29,7 @@ class MetaItem {
   final List<String> director;
   final List<String> writer;
   final String? imdbId;
+  final String? certification;
 
   const MetaItem({
     required this.id,
@@ -47,6 +48,7 @@ class MetaItem {
     this.director = const [],
     this.writer = const [],
     this.imdbId,
+    this.certification,
   });
 
   factory MetaItem.fromJson(Map<String, dynamic> j) {
@@ -74,6 +76,12 @@ class MetaItem {
           ? _strList(j['writer'])
           : (_s(j['writer']) == null ? const [] : [_s(j['writer'])!]),
       imdbId: _s(j['imdb_id']) ?? _s(j['id']),
+      certification: _s(j['certification']) ??
+          _s(j['ageRating']) ??
+          _s(j['contentRating']) ??
+          _s(j['rated']) ??
+          _s(j['certificate']) ??
+          _s(j['mpaaRating']),
     );
   }
 
@@ -94,6 +102,7 @@ class MetaItem {
         'director': director,
         'writer': writer,
         'imdb_id': imdbId,
+        'certification': certification,
       };
 
   /// Higher-resolution poster variant (metahub serves /small/ by default).
@@ -315,6 +324,8 @@ class ContinueEntry {
   final String? streamUrl;
   final String? episodeId;
   final int updatedAt;
+  final List<String> genres;
+  final String? certification;
 
   const ContinueEntry({
     required this.id,
@@ -327,6 +338,8 @@ class ContinueEntry {
     this.streamUrl,
     this.episodeId,
     required this.updatedAt,
+    this.genres = const [],
+    this.certification,
   });
 
   double get progress =>
@@ -343,6 +356,8 @@ class ContinueEntry {
         'streamUrl': streamUrl,
         'episodeId': episodeId,
         'updatedAt': updatedAt,
+        'genres': genres,
+        'certification': certification,
       };
 
   factory ContinueEntry.fromJson(Map<String, dynamic> j) => ContinueEntry(
@@ -356,6 +371,8 @@ class ContinueEntry {
         streamUrl: _s(j['streamUrl']),
         episodeId: _s(j['episodeId']),
         updatedAt: _i(j['updatedAt']) ?? 0,
+        genres: _strList(j['genres']),
+        certification: _s(j['certification']),
       );
 }
 
