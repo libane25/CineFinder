@@ -1,0 +1,45 @@
+# Codemagic: iOS unsigned IPA (TrollStore). Android stays on GitHub
+# Actions where the permanent signing keystore secrets live.
+workflows:
+  ios-release:
+    name: CineFinder iOS
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Generate app icon
+        script: |
+          python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+          python3 tools/make_icon.py
+      - name: Generate launch images
+        script: |
+          python3 - <<'PYEOF'
+          from PIL import Image
+          im = Image.open('assets/icon.png').convert('RGB')
+          base = 'ios/Runner/Assets.xcassets/LaunchImage.imageset/'
+          for name, size in [('LaunchImage.png', 180), ('LaunchImage@2x.png', 360), ('LaunchImage@3x.png', 540)]:
+              im.resize((size, size)).save(base + name)
+          PYEOF
+      - name: Get packages
+        script: flutter pub get
+      - name: Generate launcher icons
+        script: dart run flutter_launcher_icons
+      - name: Analyze
+        script: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Test
+        script: flutter test
+      - name: Build unsigned iOS app v1.2.0
+        script: flutter build ios --release --no-codesign --build-name=1.2.0 --build-number=4
+      - name: Package IPA
+        script: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/CineFinder.app
+          zip -qry CineFinder-v120.ipa Payload
+          ls -lh CineFinder-v120.ipa
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Payload/CineFinder.app/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Payload/CineFinder.app/Info.plist
+    artifacts:
+      - CineFinder-v120.ipa
