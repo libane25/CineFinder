@@ -12,6 +12,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../api.dart';
+import '../kids.dart';
 import '../media3_player.dart';
 import '../models.dart';
 import '../playback_settings.dart';
@@ -173,6 +174,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   // Netflix-style next-episode state: stream prefetched near the
   // end, teaser card in the credits, Play-next anytime.
   late List<StreamItem> _alternatives;
+  // Kids auto-fallback: URLs already tried for this episode and how
+  // many automatic source hops were used (capped, no loop).
+  final Set<String> _triedUrls = {};
+  int _autoFallbacks = 0;
   Episode? _nextEpisode; // episode the resolved stream belongs to
   StreamItem? _nextStream;
   List<StreamItem> _nextAlternatives = const [];
@@ -217,6 +222,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _providerName = widget.providerName;
     _streamQuality = widget.streamQuality;
     _alternatives = widget.alternatives;
+    _triedUrls.add(widget.url);
     _portrait = !TvController.instance.isTv && Store.instance.playerPortrait;
     WidgetsBinding.instance.addObserver(this);
     _applyOrientation();
@@ -372,7 +378,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         _forceMediaKit = false;
         _openCurrent(startAt: _switchFromPosition);
         _showIndicator('Quality switch failed — back to previous source');
-      } else {
+      } else if (!_kidsAutoFallback()) {
         _showIndicator('Playback error — use Sources to pick another');
       }
     }));
@@ -385,6 +391,38 @@ class _PlayerScreenState extends State<PlayerScreen>
     _subs.add(player.stream.completed.listen((done) {
       if (done && _engine == PlayerEngine.mediaKit) _onCompleted();
     }));
+  }
+
+  /// Kids only: the picked source failed — hop to the next ranked
+  /// source automatically (same position) instead of a dead player
+  /// a child cannot fix. Capped at 5 hops, never retries a URL.
+  bool _kidsAutoFallback() {
+    if (!kKidsMode || _autoFallbacks >= 5) return false;
+    for (final s in _alternatives) {
+      final url = s.url;
+      if (!s.isDirect || url == null || _triedUrls.contains(url)) continue;
+      _triedUrls.add(url);
+      _autoFallbacks++;
+      final at = _position;
+      setState(() {
+        _url = url;
+        _providerName = s.providerName;
+        _streamQuality = s.quality;
+        _appliedTrackPrefs = false;
+        _externalAssActive = false;
+        _cues = const [];
+        _subtitleLabel = null;
+        _buffering = true;
+        _nextEpisode = null;
+        _nextStream = null;
+      });
+      _forceMediaKit = false;
+      _openCurrent(startAt: at);
+      _loadSessionSubtitle();
+      _showIndicator('Trying another source…');
+      return true;
+    }
+    return false;
   }
 
   /// Open [_url] on the right engine, preserving position/rate/volume.
@@ -533,8 +571,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       // in that language. Otherwise best audio in preferred language.
       int? ai;
       if (_userPickedAudio && _sessionAudioLabel != null) {
-        final exact =
-            audio.indexWhere((t) => t.label == _sessionAudioLabel);
+        final exact = audio.indexWhere((t) => t.label == _sessionAudioLabel);
         if (exact >= 0) ai = exact;
       }
       ai ??= pickBestAudioTrackIndex(
@@ -605,8 +642,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         }
         _selectSubtitleTrack(subs[si]);
         if (mounted) {
-          setState(() => _subtitleLabel =
-              subs[si].label ?? languageLabel(subPref));
+          setState(
+              () => _subtitleLabel = subs[si].label ?? languageLabel(subPref));
         }
       }
       // No match: keep player default.
@@ -647,8 +684,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_sessionSubtitleLanguage != null && !_sessionSubtitleIsProvider) {
       return; // embedded track, applied in _applyTrackPrefs
     }
-    final pref =
-        _sessionSubtitleLanguage ?? Store.instance.subtitleLanguage;
+    final pref = _sessionSubtitleLanguage ?? Store.instance.subtitleLanguage;
     if (pref == kNoLanguage) return;
     for (final opt in _subtitleOptions) {
       if (opt.label == _sessionSubtitleLabel ||
@@ -739,6 +775,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _resolveNext(Episode next) async {
     if (_resolvingNext) return;
     _resolvingNext = true;
+    final mq = MediaQuery.of(context);
     if (mounted) setState(() => _nextError = null);
     try {
       final providers =
@@ -748,18 +785,31 @@ class _PlayerScreenState extends State<PlayerScreen>
           Api.streams(p, widget.meta?.type ?? 'series', next.id)
               .catchError((_) => <StreamItem>[]),
       ]);
-      final all = results.expand((s) => s).toList();
-      final best = pickBestStream(
-        all,
-        providerName: _providerName,
-        quality: _streamQuality,
-        preferredHeight: effectivePreferredQuality(
-            Store.instance.preferredQuality,
-            isTv: TvController.instance.isTv),
-        // Retain the quality actually being watched (manual 4K
-        // included) instead of dropping back to the setting.
-        retainedHeight: _currentQualityHeight,
-      );
+      final rawAll = results.expand((s) => s).toList();
+      // Kids next episode: same device ranking + fallback order.
+      final all = kKidsMode
+          ? rankKidsStreams(rawAll,
+              targetHeight: kidsTargetHeight(
+                preferredHeight: Store.instance.preferredQuality,
+                isTv: TvController.instance.isTv,
+                displayHeightPx: mq.size.height * mq.devicePixelRatio,
+              ),
+              isTv: TvController.instance.isTv,
+              audioLanguage: Store.instance.audioLanguage)
+          : rawAll;
+      final best = kKidsMode
+          ? (all.isEmpty ? null : all.first)
+          : pickBestStream(
+              all,
+              providerName: _providerName,
+              quality: _streamQuality,
+              preferredHeight: effectivePreferredQuality(
+                  Store.instance.preferredQuality,
+                  isTv: TvController.instance.isTv),
+              // Retain the quality actually being watched (manual 4K
+              // included) instead of dropping back to the setting.
+              retainedHeight: _currentQualityHeight,
+            );
       final subProviders =
           Store.instance.providers.where((p) => p.hasSubtitles).toList();
       final subs = await Future.wait([
@@ -815,6 +865,10 @@ class _PlayerScreenState extends State<PlayerScreen>
           '${widget.meta?.name ?? _title} · S${next.season} E${next.number}';
       _subtitleOptions = _nextSubs;
       _alternatives = _nextAlternatives;
+      _triedUrls
+        ..clear()
+        ..add(stream.url!);
+      _autoFallbacks = 0;
       _providerName = stream.providerName;
       _streamQuality = stream.quality;
       _nextEpisode = null;
@@ -1089,9 +1143,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                     Navigator.pop(ctx);
                     setState(() {
                       _sessionSubtitleOff = false;
-                      _sessionSubtitleLanguage =
-                          normalizeLanguage(opt.lang) ??
-                              _sessionSubtitleLanguage;
+                      _sessionSubtitleLanguage = normalizeLanguage(opt.lang) ??
+                          _sessionSubtitleLanguage;
                       _sessionSubtitleLabel = opt.label;
                       _sessionSubtitleIsProvider = true;
                     });
@@ -1215,8 +1268,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   onTap: () {
                     Navigator.pop(ctx);
                     _userPickedAudio = true;
-                    _sessionAudioLanguage =
-                        normalizeLanguage(track.language);
+                    _sessionAudioLanguage = normalizeLanguage(track.language);
                     _sessionAudioLabel = track.label;
                     _selectAudioTrack(track);
                     setState(() {});
@@ -1236,6 +1288,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _switchQuality(StreamItem stream) {
     if (stream.url == null || stream.url == _url) return;
+    _triedUrls.add(stream.url!);
     _switchFromUrl = _url;
     _switchFromPosition = _position;
     _save();

@@ -74,8 +74,7 @@ void main() {
     expect(shouldPrefetchNext(const Duration(minutes: 40, seconds: 30), dur),
         isTrue);
     expect(shouldShowNextTeaser(const Duration(minutes: 40), dur), isFalse);
-    expect(
-        shouldShowNextTeaser(const Duration(minutes: 41, seconds: 30), dur),
+    expect(shouldShowNextTeaser(const Duration(minutes: 41, seconds: 30), dur),
         isTrue);
     expect(shouldShowNextTeaser(Duration.zero, Duration.zero), isFalse);
   });
@@ -175,6 +174,51 @@ void main() {
         '2160P');
     expect(pickPlayStream([s('1080p', hash: true)]), isNull);
     expect(pickPlayStream([s('1080p CAM'), s('720p')])!.quality, '720P');
+  });
+
+  test('Kids Play: best for device, not highest quality number', () {
+    StreamItem s(String name, String url) =>
+        StreamItem(providerName: 'P', name: name, url: url);
+    final streams = [
+      s('2160p DV REMUX TrueHD 💾 42 GB', 'https://x/a.mkv'),
+      s('1080p x264 AAC 💾 1.4 GB [RD+]', 'https://x/b.mp4'),
+      s('720p x264 💾 800 MB', 'https://x/c.mp4'),
+      s('1080p HEVC HDR 💾 12 GB uncached', 'https://x/d.mkv'),
+      s('1080p CAM', 'https://x/e.mp4'),
+    ];
+    final ranked = rankKidsStreams(streams, targetHeight: 1080, isTv: false);
+    expect(ranked.first.url, 'https://x/b.mp4'); // cached smooth 1080p
+    expect(ranked[1].url, 'https://x/c.mp4'); // 720p beats 4K/uncached
+    expect(ranked.last.url, 'https://x/e.mp4'); // CAM last
+    expect(pickKidsPlayStream(streams, targetHeight: 1080, isTv: true)!.url,
+        'https://x/b.mp4');
+    // Only-4K title still plays (best available), hash-only never.
+    expect(
+        pickKidsPlayStream([streams.first], targetHeight: 1080, isTv: false)!
+            .url,
+        'https://x/a.mkv');
+    expect(
+        pickKidsPlayStream([
+          const StreamItem(providerName: 'P', name: '1080p', infoHash: 'abc')
+        ], targetHeight: 1080, isTv: false),
+        isNull);
+    // Device caps: TV/phone 1080, tall display may use 1440.
+    expect(
+        kidsTargetHeight(
+            preferredHeight: 2160, isTv: true, displayHeightPx: 2160),
+        1080);
+    expect(
+        kidsTargetHeight(
+            preferredHeight: 2160, isTv: false, displayHeightPx: 1080),
+        1080);
+    expect(
+        kidsTargetHeight(
+            preferredHeight: 2160, isTv: false, displayHeightPx: 1600),
+        1440);
+    expect(
+        kidsTargetHeight(
+            preferredHeight: 720, isTv: false, displayHeightPx: 1080),
+        720);
   });
 
   test('quality options: one per height, same provider only', () {

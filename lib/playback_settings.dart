@@ -171,6 +171,158 @@ StreamItem? pickPlayStream(
   return direct.first;
 }
 
+/// Kids Play target: never above what the screen can show. TV and
+/// phones cap at 1080p (smooth hardware decode, far smaller files);
+/// only a genuinely taller display may use a higher setting.
+int kidsTargetHeight({
+  required int preferredHeight,
+  required bool isTv,
+  required double displayHeightPx,
+}) {
+  if (isTv || displayHeightPx < 1440) {
+    return preferredHeight > 1080 ? 1080 : preferredHeight;
+  }
+  return preferredHeight > 1440 ? 1440 : preferredHeight;
+}
+
+double? _streamSizeGb(StreamItem s) {
+  final t = s.sizeText;
+  if (t == null) return null;
+  final parts = t.split(' ');
+  final n = double.tryParse(parts.first);
+  if (n == null || parts.length < 2) return null;
+  return parts[1].startsWith('M') ? n / 1024 : n;
+}
+
+/// Device-aware Kids ranking (lower = better). Quality alone picked
+/// huge uncached 4K/DV/REMUX files a phone/TV then choked on while a
+/// smooth cached 1080p sat below. This weighs, in order: not CAM,
+/// height vs the device target, cached/instant availability,
+/// container+codec the hardware player handles natively, HDR/DV and
+/// lossless-audio risk, and file size for the height. Seeders only
+/// break near-ties. Pure Dart so it is unit-testable.
+double kidsStreamScore(
+  StreamItem s, {
+  required int targetHeight,
+  required bool isTv,
+  String audioLanguage = 'en',
+}) {
+  final text =
+      '${s.providerName} ${s.name ?? ''} ${s.title ?? ''} ${s.description ?? ''} ${s.url ?? ''}'
+          .toLowerCase();
+  var score = 0.0;
+  if (s.isCamLike) score += 100000;
+
+  final h = s.qualityHeight;
+  if (h == null) {
+    score += 2600; // unknown: below a known 720p, above a 4K gamble
+  } else if (h == targetHeight) {
+    score += 0;
+  } else if (h < targetHeight) {
+    score += (targetHeight - h) * 4.0; // 720p for 1080 target: 1440
+  } else {
+    // Above target costs decode + bandwidth the screen can't show:
+    // 4K for a 1080 device must lose to 720p, win only if alone.
+    score += 1800 + (h - targetHeight) * 4.0;
+  }
+
+  // Availability: cached/instant starts now; uncached can stall for
+  // minutes or never arrive — the "some don't work" case.
+  final uncached =
+      RegExp(r'uncached|not cached|download(ing)?\b|⏳|⌛').hasMatch(text);
+  final cached = !uncached &&
+      RegExp(r'cached|\[rd\+\]|\[tb\+\]|\[ad\+\]|\[pm\+\]|⚡|instant')
+          .hasMatch(text);
+  if (uncached) score += 5000;
+  if (cached) score -= 1200;
+
+  // Container: MP4/HLS go through native Media3 everywhere; MKV is
+  // fine on TV (Media3) but libmpv on phones; legacy containers lag.
+  if (RegExp(r'\.(mp4|m4v|m3u8|mpd)(\?|#|$)').hasMatch(text)) {
+    score -= 500;
+  } else if (text.contains('.webm')) {
+    score += 150;
+  } else if (text.contains('.mkv')) {
+    score += isTv ? 0 : 350;
+  } else if (RegExp(r'\.(avi|wmv|flv|mpg|mpeg|vob|divx|rmvb)(\?|#|$)')
+      .hasMatch(text)) {
+    score += 1800;
+  }
+
+  // Video codec: H.264 hardware-decodes on everything; HEVC is fine
+  // on modern phones/TV; AV1 hardware is rare on TV boxes.
+  if (RegExp(r'x264|h\.?264|avc').hasMatch(text)) {
+    score -= 400;
+  } else if (RegExp(r'x265|h\.?265|hevc').hasMatch(text)) {
+    score += isTv ? 100 : 0;
+  } else if (text.contains('av1')) {
+    score += isTv ? 1200 : 500;
+  } else if (text.contains('vp9')) {
+    score += 400;
+  }
+
+  // Picture/audio risk: DV/HDR tone-maps badly or lags on weak
+  // hardware; REMUX + lossless audio is huge and often silent.
+  if (RegExp(r'dolby.?vision|\bdv\b|hdr10\+').hasMatch(text)) score += 900;
+  if (RegExp(r'\bhdr\b').hasMatch(text)) score += 350;
+  if (text.contains('remux')) score += 1600;
+  if (RegExp(r'truehd|dts-?hd|atmos').hasMatch(text)) score += 450;
+  if (text.contains('aac')) score -= 120;
+
+  // Size sanity for the height: a 25 GB 1080p buffers forever on
+  // home Wi-Fi; a 300 MB 1080p is mush. Unknown size is neutral.
+  final gb = _streamSizeGb(s);
+  if (gb != null && h != null) {
+    final softCap = switch (h) {
+      <= 480 => 1.2,
+      <= 720 => 2.5,
+      <= 1080 => 6.0,
+      <= 1440 => 10.0,
+      _ => 18.0,
+    };
+    if (gb > softCap) score += (gb - softCap) * 220;
+    if (gb < softCap * 0.08) score += 250;
+  }
+
+  // Preferred audio language named in the release helps kids most.
+  if (audioLanguage != kNoLanguage &&
+      trackMatchesLanguage(null, text, audioLanguage)) {
+    score -= 250;
+  }
+
+  score -= s.seeders.clamp(0, 500) * 0.2;
+  return score;
+}
+
+/// All direct streams ranked best-first for this device (Kids Play
+/// + automatic next-source fallback order). Hash-only never ranks.
+List<StreamItem> rankKidsStreams(
+  List<StreamItem> streams, {
+  required int targetHeight,
+  required bool isTv,
+  String audioLanguage = 'en',
+}) {
+  final direct = streams.where((s) => s.isDirect).toList();
+  direct.sort((a, b) => kidsStreamScore(a,
+          targetHeight: targetHeight, isTv: isTv, audioLanguage: audioLanguage)
+      .compareTo(kidsStreamScore(b,
+          targetHeight: targetHeight,
+          isTv: isTv,
+          audioLanguage: audioLanguage)));
+  return direct;
+}
+
+StreamItem? pickKidsPlayStream(
+  List<StreamItem> streams, {
+  required int targetHeight,
+  required bool isTv,
+  String audioLanguage = 'en',
+}) {
+  final ranked = rankKidsStreams(streams,
+      targetHeight: targetHeight, isTv: isTv, audioLanguage: audioLanguage);
+  return ranked.isEmpty ? null : ranked.first;
+}
+
 /// One best stream per quality height from the same provider, for the
 /// in-player quality menu. Sorted ascending by height.
 List<StreamItem> qualityOptionsFor(

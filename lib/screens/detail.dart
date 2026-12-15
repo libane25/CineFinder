@@ -254,10 +254,27 @@ class _DetailScreenState extends State<DetailScreen> {
       setState(() => _pendingPlay = true);
       return;
     }
-    final best = pickPlayStream(_allStreams,
-        preferredHeight: effectivePreferredQuality(
-            Store.instance.preferredQuality,
-            isTv: _tv));
+    // Kids Play grabs the best stream *for this device*: height
+    // capped to the screen, cached/native-codec/reasonable-size
+    // first — not just the highest quality number. The ranked list
+    // also becomes the player's automatic fallback order.
+    final mq = MediaQuery.of(context);
+    final kidsRanked = kKidsMode
+        ? rankKidsStreams(_allStreams,
+            targetHeight: kidsTargetHeight(
+              preferredHeight: Store.instance.preferredQuality,
+              isTv: _tv,
+              displayHeightPx: mq.size.height * mq.devicePixelRatio,
+            ),
+            isTv: _tv,
+            audioLanguage: Store.instance.audioLanguage)
+        : const <StreamItem>[];
+    final best = kKidsMode
+        ? (kidsRanked.isEmpty ? null : kidsRanked.first)
+        : pickPlayStream(_allStreams,
+            preferredHeight: effectivePreferredQuality(
+                Store.instance.preferredQuality,
+                isTv: _tv));
     if (best == null) {
       // Kids is a separate install with its own data: a fresh Kids
       // app has none of the normal app's providers, so every title
@@ -281,7 +298,8 @@ class _DetailScreenState extends State<DetailScreen> {
     }
     final ep = _episodes.where((e) => e.id == _selectedEpisodeId).firstOrNull;
     _playStream(best,
-        episodeLabel: ep == null ? null : 'S${ep.season} E${ep.number}');
+        episodeLabel: ep == null ? null : 'S${ep.season} E${ep.number}',
+        alternatives: kKidsMode ? kidsRanked : null);
   }
 
   void _scrollToSources() {
@@ -292,7 +310,8 @@ class _DetailScreenState extends State<DetailScreen> {
     }
   }
 
-  void _playStream(StreamItem stream, {String? episodeLabel}) {
+  void _playStream(StreamItem stream,
+      {String? episodeLabel, List<StreamItem>? alternatives}) {
     if (!stream.isDirect) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text(
@@ -320,7 +339,7 @@ class _DetailScreenState extends State<DetailScreen> {
           episodes: _episodes,
           providerName: stream.providerName,
           streamQuality: stream.quality,
-          alternatives: _allStreams,
+          alternatives: alternatives ?? _allStreams,
         ),
       ),
     );
@@ -471,7 +490,9 @@ class _DetailScreenState extends State<DetailScreen> {
                     : const Icon(Icons.play_arrow_rounded, size: 28),
                 label: Text(_loadingStreams
                     ? 'Finding source…'
-                    : 'Play · ${qualityHeightLabel(effectivePreferredQuality(Store.instance.preferredQuality, isTv: _tv))}'),
+                    : kKidsMode
+                        ? 'Play · Best for device'
+                        : 'Play · ${qualityHeightLabel(effectivePreferredQuality(Store.instance.preferredQuality, isTv: _tv))}'),
               ),
             ),
           ),
@@ -707,8 +728,8 @@ class _DetailScreenState extends State<DetailScreen> {
                     Text(
                       'Import your configured providers from CineFinder '
                       'once, then Play works here too.',
-                      style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.7)),
+                      style:
+                          TextStyle(color: Colors.white.withValues(alpha: 0.7)),
                     ),
                     const SizedBox(height: 12),
                     FilledButton.icon(
@@ -717,9 +738,8 @@ class _DetailScreenState extends State<DetailScreen> {
                         MaterialPageRoute(
                             builder: (_) => const ReceiveFromPhoneScreen()),
                       ).then((_) {
-                        final id = item.type == 'movie'
-                            ? item.id
-                            : _selectedEpisodeId;
+                        final id =
+                            item.type == 'movie' ? item.id : _selectedEpisodeId;
                         if (id != null) _loadStreams(id);
                       }),
                       icon: const Icon(Icons.qr_code_2_rounded),
@@ -838,8 +858,7 @@ class _DetailScreenState extends State<DetailScreen> {
                           onPressed: () => Navigator.push(
                             context,
                             MaterialPageRoute(
-                                builder: (_) =>
-                                    const ReceiveFromPhoneScreen()),
+                                builder: (_) => const ReceiveFromPhoneScreen()),
                           ).then((_) {
                             if (item.type == 'movie') {
                               _loadStreams(item.id);
@@ -853,10 +872,9 @@ class _DetailScreenState extends State<DetailScreen> {
                             try {
                               final counts = await importBackupFromFile();
                               if (!mounted || counts == null) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                      content: Text(
-                                          'Imported: ${describeCounts(counts)}')));
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                  content: Text(
+                                      'Imported: ${describeCounts(counts)}')));
                               if (item.type == 'movie') {
                                 _loadStreams(item.id);
                               }
