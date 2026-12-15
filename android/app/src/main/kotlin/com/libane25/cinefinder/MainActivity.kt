@@ -78,9 +78,17 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "setBrightness" -> {
+                        // Negative = hand brightness back to the system
+                        // (BRIGHTNESS_OVERRIDE_NONE), so the system
+                        // slider works again after leaving the player.
                         val value = (call.arguments as? Number)?.toFloat() ?: -1f
                         val attrs = window.attributes
-                        attrs.screenBrightness = value.coerceIn(0.02f, 1f)
+                        attrs.screenBrightness = if (value < 0f) {
+                            android.view.WindowManager.LayoutParams
+                                .BRIGHTNESS_OVERRIDE_NONE
+                        } else {
+                            value.coerceIn(0.02f, 1f)
+                        }
                         window.attributes = attrs
                         result.success(null)
                     }

@@ -256,3 +256,120 @@ const kAspectModes = ['Fit', 'Fill', 'Stretch', '16:9', '4:3'];
 List<String> playerOrientationNames({required bool portrait}) => portrait
     ? const ['portraitUp', 'portraitDown']
     : const ['landscapeLeft', 'landscapeRight'];
+
+
+/// Audio track quality score: more channels and higher bitrate win,
+/// lossless/Atmos codecs outrank lossy ones. Label hints ("7.1",
+/// "Atmos", "TrueHD") count when numeric metadata is missing, which
+/// is common for MKV tracks. Pure so picking is unit-testable.
+int audioTrackQualityScore({
+  String? codec,
+  String? label,
+  int? channels,
+  int? bitrate,
+}) {
+  final text = '${codec ?? ''} ${label ?? ''}'.toLowerCase();
+  var score = 0;
+  var ch = channels ?? 0;
+  if (ch <= 0) {
+    if (text.contains('7.1')) {
+      ch = 8;
+    } else if (text.contains('5.1')) {
+      ch = 6;
+    } else if (text.contains('2.0') || text.contains('stereo')) {
+      ch = 2;
+    }
+  }
+  score += ch * 100000;
+  if (bitrate != null && bitrate > 0) {
+    // Cap so a huge-bitrate stereo track cannot beat surround.
+    score += bitrate.clamp(0, 90000);
+  }
+  const codecRank = [
+    ('truehd', 9000),
+    ('atmos', 8500),
+    ('dts-hd', 8000),
+    ('dtshd', 8000),
+    ('dts', 6000),
+    ('eac3', 5000),
+    ('ec-3', 5000),
+    ('ac3', 4000),
+    ('ac-3', 4000),
+    ('flac', 3500),
+    ('aac', 2000),
+    ('mp3', 1000),
+  ];
+  for (final (name, rank) in codecRank) {
+    if (text.contains(name)) {
+      score += rank;
+      break;
+    }
+  }
+  return score;
+}
+
+/// Best audio track: preferred language first, then highest quality
+/// (channels/bitrate/codec) within it. If no track matches the
+/// language, the best-quality track overall wins, so the user never
+/// has to pick manually to get the better audio. Null only when
+/// there are no real tracks.
+int? pickBestAudioTrackIndex(
+  List<
+      ({
+        String id,
+        String? language,
+        String? title,
+        String? codec,
+        int? channels,
+        int? bitrate
+      })> tracks,
+  String pref,
+) {
+  final real = [
+    for (var i = 0; i < tracks.length; i++)
+      if (tracks[i].id != 'auto' && tracks[i].id != 'no') i
+  ];
+  if (real.isEmpty) return null;
+  final inLanguage = pref == kNoLanguage
+      ? const <int>[]
+      : real
+          .where((i) =>
+              trackMatchesLanguage(tracks[i].language, tracks[i].title, pref))
+          .toList();
+  final pool = inLanguage.isNotEmpty ? inLanguage : real;
+  pool.sort((a, b) {
+    final sa = audioTrackQualityScore(
+        codec: tracks[a].codec,
+        label: tracks[a].title,
+        channels: tracks[a].channels,
+        bitrate: tracks[a].bitrate);
+    final sb = audioTrackQualityScore(
+        codec: tracks[b].codec,
+        label: tracks[b].title,
+        channels: tracks[b].channels,
+        bitrate: tracks[b].bitrate);
+    return sb.compareTo(sa);
+  });
+  return pool.first;
+}
+
+/// Portrait player video box: fit the full width, keep the video's
+/// own aspect (16:9 default), never taller than 62% of the screen.
+/// Prevents the tall cropped look when Fill was the saved aspect.
+({double width, double height}) portraitVideoBox({
+  required double screenWidth,
+  required double screenHeight,
+  double? videoAspect,
+}) {
+  final aspect = (videoAspect == null || videoAspect <= 0)
+      ? 16 / 9
+      : videoAspect.clamp(0.5, 2.4);
+  var width = screenWidth;
+  var height = width / aspect;
+  final maxHeight = screenHeight * 0.62;
+  if (height > maxHeight) {
+    height = maxHeight;
+    width = height * aspect;
+  }
+  return (width: width, height: height);
+}

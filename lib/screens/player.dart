@@ -105,7 +105,8 @@ class PlayerScreen extends StatefulWidget {
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
-class _PlayerScreenState extends State<PlayerScreen> {
+class _PlayerScreenState extends State<PlayerScreen>
+    with WidgetsBindingObserver {
   static const _channel = MethodChannel('cinefinder/system');
   static const _aspectModes = kAspectModes;
   static const _rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
@@ -134,6 +135,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String _aspect = 'Fit';
   bool _portrait = false; // vertical (true) vs horizontal player
   double _brightness = 0.6;
+  bool _brightnessTouched = false; // swipe set a window override
+  double? _videoAspect;
+  String? _selectedAudioId;
+  bool _userPickedAudio = false;
   double _volume = 100;
   String? _indicator;
   Timer? _hideTimer;
@@ -180,6 +185,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _providerName = widget.providerName;
     _streamQuality = widget.streamQuality;
     _portrait = !TvController.instance.isTv && Store.instance.playerPortrait;
+    WidgetsBinding.instance.addObserver(this);
     _applyOrientation();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     WakelockPlus.enable();
@@ -189,6 +195,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (_engine != PlayerEngine.media3 || !mounted) return;
       _audioTracks = audio;
       _subtitleTracks = subtitle;
+      for (final t in audio) {
+        if (t.selected) _selectedAudioId = t.id;
+      }
       _applyTrackPrefs();
     };
     _media3.onError = (message, position) {
@@ -198,6 +207,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _switchFromUrl = null;
       _showIndicator('Switching player…');
       _switchToMediaKit(at: position);
+    };
+    _media3.onVideoSize = (w, h) {
+      if (mounted && w > 0 && h > 0) {
+        setState(() => _videoAspect = w / h);
+      }
     };
     _media3.onCompleted = () {
       if (_engine == PlayerEngine.media3) _onCompleted();
@@ -229,6 +243,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _applyOrientation();
     _showIndicator(_portrait ? 'Vertical' : 'Horizontal');
     _scheduleHide();
+  }
+
+  /// Hand brightness back to the system. Without this the window
+  /// override sticks to the whole app and Android refuses system
+  /// brightness changes ("controlled by CineFinder").
+  void _resetBrightness() {
+    if (!_brightnessTouched) return;
+    _brightnessTouched = false;
+    if (Platform.isAndroid) {
+      _channel.invokeMethod('setBrightness', -1);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Leaving the app (home/PiP/recents) and coming back both return
+    // brightness to the system slider; swipe again to re-set it.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.resumed) {
+      _resetBrightness();
+    }
   }
 
   void _onMedia3State() {
@@ -287,6 +324,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }));
     _subs.add(player.stream.tracks.listen(_onKitTracks));
+    _subs.add(player.stream.track.listen((track) {
+      if (mounted && _engine == PlayerEngine.mediaKit) {
+        _selectedAudioId = track.audio.id;
+      }
+    }));
     _subs.add(player.stream.completed.listen((done) {
       if (done && _engine == PlayerEngine.mediaKit) _onCompleted();
     }));
@@ -299,6 +341,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         : playerEngineFor(_url, isAndroid: Platform.isAndroid);
     _audioTracks = const [];
     _subtitleTracks = const [];
+    _selectedAudioId = null;
+    _userPickedAudio = false;
+    _videoAspect = null;
     _buffering = true;
     if (startAt > Duration.zero) _position = startAt;
     final store = Store.instance;
@@ -359,6 +404,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _selectAudioTrack(EmbeddedTrack track) {
+    _selectedAudioId = track.id;
     if (_engine == PlayerEngine.media3) {
       _media3.setAudioTrack(track.id);
     } else {
@@ -396,8 +442,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _audioTracks = [
       for (final t in audio)
         EmbeddedTrack(
-            id: t.id, language: t.language, label: t.title, codec: t.codec)
+            id: t.id,
+            language: t.language,
+            label: t.title,
+            codec: t.codec,
+            channels: t.channelscount ?? t.audiochannels,
+            bitrate: t.bitrate)
     ];
+    final video = tracks.video
+        .where((t) => t.id != 'auto' && t.id != 'no' && (t.w ?? 0) > 0)
+        .firstOrNull;
+    if (video != null && (video.h ?? 0) > 0) {
+      _videoAspect = video.w! / video.h!;
+    }
     _subtitleTracks = [
       for (final t in subs)
         EmbeddedTrack(
@@ -406,20 +463,36 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _applyTrackPrefs();
   }
 
-  /// Apply preferred audio/subtitle language once real tracks arrive.
-  /// Embedded ASS/SSA tracks are rendered by libmpv/libass directly.
+  /// Auto-pick the best audio (preferred language, then channels/
+  /// bitrate/codec) whenever track info arrives or improves, until
+  /// the user picks one manually in the audio menu. Subtitle prefs
+  /// apply once. Embedded ASS/SSA is rendered by libmpv directly.
   void _applyTrackPrefs() {
     final audio = _audioTracks;
     final subs = _subtitleTracks;
+    final store = Store.instance;
+    if (!_userPickedAudio && audio.isNotEmpty) {
+      final ai = pickBestAudioTrackIndex(
+        [
+          for (final t in audio)
+            (
+              id: t.id,
+              language: t.language,
+              title: t.label,
+              codec: t.codec,
+              channels: t.channels,
+              bitrate: t.bitrate
+            )
+        ],
+        store.audioLanguage,
+      );
+      if (ai != null && audio[ai].id != _selectedAudioId) {
+        _selectAudioTrack(audio[ai]);
+      }
+    }
     if (_appliedTrackPrefs) return;
     if (audio.isEmpty && subs.isEmpty) return;
     _appliedTrackPrefs = true;
-    final store = Store.instance;
-    final ai = pickPreferredTrackIndex(
-      [for (final t in audio) (id: t.id, language: t.language, title: t.label)],
-      store.audioLanguage,
-    );
-    if (ai != null) _selectAudioTrack(audio[ai]);
     // A subtitle picked in the menu before an engine switch wins.
     final pending = _pendingEmbeddedSubKey;
     if (pending != null) {
@@ -643,6 +716,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _resetBrightness();
     HardwareKeyboard.instance.removeHandler(_onTvHardwareKey);
     _tvTopBarNode.dispose();
     _save();
@@ -910,6 +985,79 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  String _audioTrackTitle(EmbeddedTrack t) {
+    final lang = normalizeLanguage(t.language);
+    final parts = <String>[
+      if (t.label != null && t.label!.isNotEmpty) t.label!,
+      if (lang != null) languageLabel(lang),
+    ];
+    return parts.isEmpty ? 'Audio track' : parts.join(' · ');
+  }
+
+  String? _audioTrackSubtitle(EmbeddedTrack t) {
+    final parts = <String>[
+      if (t.codec != null) t.codec!.toUpperCase(),
+      if ((t.channels ?? 0) >= 8)
+        '7.1'
+      else if ((t.channels ?? 0) >= 6)
+        '5.1'
+      else if ((t.channels ?? 0) == 2)
+        'Stereo'
+      else if ((t.channels ?? 0) > 0)
+        '${t.channels}ch',
+      if ((t.bitrate ?? 0) > 0) '${(t.bitrate! / 1000).round()} kbps',
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  /// Manual audio choice; auto best-audio already ran, this is only
+  /// for overriding it.
+  void _audioMenu() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: kSurface,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints:
+              BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.92),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const ListTile(
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  minTileHeight: 44,
+                  title: Text('Audio',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w800, fontSize: 18))),
+              for (final track in _audioTracks)
+                ListTile(
+                  leading: const SettingsIcon(Icons.audiotrack_rounded),
+                  title: Text(_audioTrackTitle(track)),
+                  subtitle: _audioTrackSubtitle(track) == null
+                      ? null
+                      : Text(_audioTrackSubtitle(track)!),
+                  trailing: track.id == _selectedAudioId
+                      ? const Icon(Icons.check, color: kAccent)
+                      : null,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _userPickedAudio = true;
+                    _selectAudioTrack(track);
+                    setState(() {});
+                    _showIndicator('Audio: ${_audioTrackTitle(track)}');
+                  },
+                ),
+              const SizedBox(height: 8),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
   List<StreamItem> get _qualityOptions =>
       qualityOptionsFor(widget.alternatives, providerName: _providerName);
 
@@ -1044,6 +1192,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
           },
           child: Text('$_rate×', style: const TextStyle(color: Colors.white)),
         ),
+        if (_audioTracks.length > 1)
+          IconButton(
+            icon: const Icon(Icons.audiotrack_outlined),
+            tooltip: 'Audio',
+            onPressed: _audioMenu,
+          ),
         IconButton(
           icon: const Icon(Icons.subtitles_outlined),
           tooltip: 'Subtitles',
@@ -1073,6 +1227,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final cue = _currentCue;
+    final screen = MediaQuery.of(context).size;
+    // Vertical: video fits the full width in its own aspect box,
+    // centered, controls below it — never the tall cropped fill.
+    final portraitLayout =
+        !TvController.instance.isTv && screen.height > screen.width;
+    final videoBox = portraitVideoBox(
+      screenWidth: screen.width,
+      screenHeight: screen.height,
+      videoAspect: _aspectRatio ?? _videoAspect,
+    );
+    final videoTop = (screen.height - videoBox.height) / 2 - 40;
+    final videoBottom = videoTop + videoBox.height;
     final maxMs = _duration.inMilliseconds.toDouble();
     final posMs =
         _position.inMilliseconds.toDouble().clamp(0.0, maxMs > 0 ? maxMs : 1.0);
@@ -1093,6 +1259,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             final delta = -details.delta.dy / 220;
             if (details.globalPosition.dx < w / 2) {
               _brightness = (_brightness + delta).clamp(0.02, 1.0);
+              _brightnessTouched = true;
               if (Platform.isAndroid) {
                 _channel.invokeMethod('setBrightness', _brightness);
               }
@@ -1108,7 +1275,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
             }
           },
           child: Stack(fit: StackFit.expand, children: [
-            if (_engine == PlayerEngine.media3)
+            if (portraitLayout)
+              Positioned(
+                top: videoTop,
+                left: (screen.width - videoBox.width) / 2,
+                width: videoBox.width,
+                height: videoBox.height,
+                child: _engine == PlayerEngine.media3
+                    ? Media3View(controller: _media3)
+                    : _controller == null
+                        ? const SizedBox.shrink()
+                        : Video(
+                            controller: _controller!,
+                            fit: _fit,
+                            aspectRatio: _aspectRatio,
+                            controls: NoVideoControls,
+                          ),
+              )
+            else if (_engine == PlayerEngine.media3)
               _aspectRatio == null
                   ? Media3View(controller: _media3)
                   : Center(
@@ -1130,7 +1314,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
               Positioned(
                 left: 24,
                 right: 24,
-                bottom: _showControls ? 96 : 36,
+                bottom: portraitLayout
+                    ? screen.height - videoBottom + 12
+                    : _showControls
+                        ? 96
+                        : 36,
                 child: Text(
                   cue,
                   textAlign: TextAlign.center,
@@ -1265,7 +1453,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           ),
                         ]);
                       }),
-                      const Spacer(),
+                      if (portraitLayout)
+                        SizedBox(
+                            height: (videoBottom - 110)
+                                .clamp(0.0, screen.height * 0.62))
+                      else
+                        const Spacer(),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [

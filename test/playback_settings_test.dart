@@ -153,6 +153,51 @@ void main() {
     expect(qualityHeightLabel(2160), '4K');
     expect(qualityHeightLabel(1440), '2K');
   });
+  test('best audio: language first, then channels/bitrate/codec', () {
+    ({String id, String? language, String? title, String? codec, int? channels, int? bitrate})
+        t(String id, String lang,
+                {String? title, String? codec, int? ch, int? br}) =>
+            (
+              id: id,
+              language: lang,
+              title: title,
+              codec: codec,
+              channels: ch,
+              bitrate: br
+            );
+    // English 5.1 beats English stereo and Swedish 7.1.
+    expect(
+        pickBestAudioTrackIndex([
+          t('1', 'eng', codec: 'aac', ch: 2, br: 192000),
+          t('2', 'eng', codec: 'ac3', ch: 6, br: 640000),
+          t('3', 'swe', codec: 'truehd', ch: 8, br: 4000000),
+        ], 'en'),
+        1);
+    // No language match: best quality overall, no manual pick needed.
+    expect(
+        pickBestAudioTrackIndex([
+          t('1', 'swe', codec: 'aac', ch: 2),
+          t('2', 'deu', title: 'German 5.1', codec: 'dts'),
+        ], 'en'),
+        1);
+    // Label hints count when numeric metadata is missing (MKV).
+    expect(
+        pickBestAudioTrackIndex([
+          t('1', 'eng', title: 'English stereo'),
+          t('2', 'eng', title: 'English TrueHD Atmos 7.1'),
+        ], 'en'),
+        1);
+    expect(pickBestAudioTrackIndex([], 'en'), isNull);
+  });
+
+  test('portrait video box fits width, never tall-cropped', () {
+    final box = portraitVideoBox(screenWidth: 390, screenHeight: 844);
+    expect(box.width, 390);
+    expect(box.height, closeTo(390 * 9 / 16, 0.01));
+    final tall = portraitVideoBox(
+        screenWidth: 390, screenHeight: 844, videoAspect: 9 / 16);
+    expect(tall.height, lessThanOrEqualTo(844 * 0.62));
+  });
   hybridRoutingTests();
 
   test('player orientation: vertical and horizontal axes', () {

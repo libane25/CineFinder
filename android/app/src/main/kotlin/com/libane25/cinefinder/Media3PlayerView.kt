@@ -90,6 +90,16 @@ class Media3PlayerView(
 
         override fun onTracksChanged(tracks: Tracks) = sendTracks(tracks)
 
+        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+            events?.success(
+                mapOf(
+                    "type" to "videoSize",
+                    "width" to videoSize.width,
+                    "height" to videoSize.height,
+                )
+            )
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             events?.success(
                 mapOf(
@@ -152,6 +162,10 @@ class Media3PlayerView(
                             "label" to format.label,
                             "codec" to (format.codecs ?: format.sampleMimeType),
                             "selected" to group.isTrackSelected(i),
+                            "channels" to if (format.channelCount > 0)
+                                format.channelCount else null,
+                            "bitrate" to if (format.bitrate > 0)
+                                format.bitrate else null,
                         )
                     )
                     index++

@@ -13,12 +13,16 @@ class EmbeddedTrack {
   final String? label;
   final String? codec;
   final bool selected;
+  final int? channels;
+  final int? bitrate;
   const EmbeddedTrack({
     required this.id,
     this.language,
     this.label,
     this.codec,
     this.selected = false,
+    this.channels,
+    this.bitrate,
   });
 }
 
@@ -47,6 +51,7 @@ class Media3Controller {
       onTracks;
   void Function(String message, Duration position)? onError;
   VoidCallback? onCompleted;
+  void Function(int width, int height)? onVideoSize;
 
   // Commands issued before the platform view exists are replayed.
   final List<Future<void> Function()> _pending = [];
@@ -86,6 +91,8 @@ class Media3Controller {
                     label: t['label']?.toString(),
                     codec: t['codec']?.toString(),
                     selected: t['selected'] == true,
+                    channels: (t['channels'] as num?)?.toInt(),
+                    bitrate: (t['bitrate'] as num?)?.toInt(),
                   ),
             ];
         onTracks?.call(parse(raw['audio']), parse(raw['subtitle']));
@@ -94,6 +101,9 @@ class Media3Controller {
           raw['message']?.toString() ?? 'Playback error',
           Duration(milliseconds: (raw['positionMs'] as num?)?.toInt() ?? 0),
         );
+      case 'videoSize':
+        onVideoSize?.call((raw['width'] as num?)?.toInt() ?? 0,
+            (raw['height'] as num?)?.toInt() ?? 0);
       case 'completed':
         onCompleted?.call();
     }
