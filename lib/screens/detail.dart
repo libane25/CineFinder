@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../backup.dart';
 import '../kids.dart';
+import '../phone_import.dart';
 import '../downloads.dart';
 import '../models.dart';
 import '../playback_settings.dart';
@@ -141,7 +143,7 @@ class _DetailScreenState extends State<DetailScreen> {
     try {
       final result = await Api.meta(widget.item.type, widget.item.id);
       if (!mounted) return;
-      if (kKidsMode && !isKidsSafe(result.meta)) {
+      if (kKidsMode && kidsDetailBlocked(widget.item, result.meta)) {
         setState(() {
           _meta = result.meta;
           _loadingMeta = false;
@@ -187,7 +189,16 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 
   Future<void> _loadStreams(String streamId) async {
-    if (kKidsMode && !isKidsSafe(item)) return;
+    if (kKidsMode && kidsDetailBlocked(widget.item, item)) {
+      // Never fail silently: Play looked dead when this just returned.
+      if (mounted) {
+        setState(() {
+          _loadingStreams = false;
+          _streamError = 'Not available in CineFinder Kids.';
+        });
+      }
+      return;
+    }
     final gen = ++_streamGen;
     final providers =
         Store.instance.providers.where((p) => p.hasStreams).toList();
@@ -248,8 +259,23 @@ class _DetailScreenState extends State<DetailScreen> {
             Store.instance.preferredQuality,
             isTv: _tv));
     if (best == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('No playable source found — check Sources below')));
+      // Kids is a separate install with its own data: a fresh Kids
+      // app has none of the normal app's providers, so every title
+      // failed here with a generic message. Say exactly that and
+      // land on the import options in Sources.
+      final hasStreamProviders =
+          Store.instance.providers.any((p) => p.hasStreams);
+      final message = !hasStreamProviders
+          ? (kKidsMode
+              ? 'No providers in Kids yet — import them from CineFinder below'
+              : 'No providers yet — add one below')
+          : (_allStreams.isNotEmpty
+              ? (kKidsMode
+                  ? 'No direct source — import your configured providers from CineFinder below'
+                  : 'No playable source found — check Sources below')
+              : 'No playable source found — check Sources below');
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
       _scrollToSources();
       return;
     }
@@ -661,6 +687,48 @@ class _DetailScreenState extends State<DetailScreen> {
           const Text('Sources',
               style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
           const SizedBox(height: 12),
+          // Kids with providers installed but no direct (playable)
+          // source: the configured providers live in the normal app,
+          // so offer the one-time import right where Play lands.
+          if (kKidsMode &&
+              providers.isNotEmpty &&
+              !_loadingStreams &&
+              _allStreams.isNotEmpty &&
+              !_allStreams.any((s) => s.isDirect)) ...[
+            Glass(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('No direct source in Kids',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 15)),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Import your configured providers from CineFinder '
+                      'once, then Play works here too.',
+                      style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.7)),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const ReceiveFromPhoneScreen()),
+                      ).then((_) {
+                        final id = item.type == 'movie'
+                            ? item.id
+                            : _selectedEpisodeId;
+                        if (id != null) _loadStreams(id);
+                      }),
+                      icon: const Icon(Icons.qr_code_2_rounded),
+                      label: const Text('Receive from CineFinder'),
+                    ),
+                  ]),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (_streamsByProvider.length > 1) ...[
             SizedBox(
               height: _tv ? 44 : 40,
@@ -754,22 +822,67 @@ class _DetailScreenState extends State<DetailScreen> {
                             fontWeight: FontWeight.w700, fontSize: 16)),
                     const SizedBox(height: 6),
                     Text(
-                      'Add your own Stremio add-on providers to get streams. '
-                      'One-tap official add-ons are in Providers.',
+                      kKidsMode
+                          ? 'Kids is a separate app, so it does not have '
+                              'the providers from CineFinder yet. Import '
+                              'them once and every title can play.'
+                          : 'Add your own Stremio add-on providers to get streams. '
+                              'One-tap official add-ons are in Providers.',
                       style:
                           TextStyle(color: Colors.white.withValues(alpha: 0.7)),
                     ),
                     const SizedBox(height: 14),
-                    FilledButton(
-                      onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const ProvidersScreen()),
-                      ).then((_) {
-                        if (item.type == 'movie') _loadStreams(item.id);
-                      }),
-                      child: const Text('Add providers'),
-                    ),
+                    Wrap(spacing: 10, runSpacing: 10, children: [
+                      if (kKidsMode) ...[
+                        FilledButton.icon(
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) =>
+                                    const ReceiveFromPhoneScreen()),
+                          ).then((_) {
+                            if (item.type == 'movie') {
+                              _loadStreams(item.id);
+                            }
+                          }),
+                          icon: const Icon(Icons.qr_code_2_rounded),
+                          label: const Text('Receive from CineFinder'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            try {
+                              final counts = await importBackupFromFile();
+                              if (!mounted || counts == null) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                      content: Text(
+                                          'Imported: ${describeCounts(counts)}')));
+                              if (item.type == 'movie') {
+                                _loadStreams(item.id);
+                              }
+                            } catch (_) {
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                      content: Text(
+                                          'That file is not a CineFinder backup')));
+                            }
+                          },
+                          icon: const Icon(Icons.cloud_download_rounded),
+                          label: const Text('Import backup file'),
+                        ),
+                      ],
+                      FilledButton(
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const ProvidersScreen()),
+                        ).then((_) {
+                          if (item.type == 'movie') _loadStreams(item.id);
+                        }),
+                        child: const Text('Add providers'),
+                      ),
+                    ]),
                   ]),
             )
           else if (item.type == 'series' && _selectedEpisodeId == null)

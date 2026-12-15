@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../kids.dart';
 import '../models.dart';
 import '../backup.dart';
 import '../phone_import.dart';
@@ -468,7 +469,7 @@ class SettingsScreen extends StatelessWidget {
                     const ListTile(
                       leading: SettingsIcon(Icons.info_rounded),
                       title: Text('CineFinder for Android'),
-                      subtitle: Text('Version 1.4.13 · Catalogue by Cinemeta · '
+                      subtitle: Text('Version 1.4.15 · Catalogue by Cinemeta · '
                           'Streams come from providers you add.'),
                     ),
                   ]),
@@ -555,6 +556,69 @@ class _ProvidersScreenState extends State<ProvidersScreen> {
                 'streams play and download in-app.',
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.7)),
               ),
+              // Kids is a separate install: without this, a fresh Kids
+              // app has no providers and nothing plays on any title.
+              if (kKidsMode && providers.isEmpty) ...[
+                const SizedBox(height: 16),
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Import from CineFinder',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w800, fontSize: 16)),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Kids does not share the normal app\'s '
+                            'providers. Receive them once from CineFinder '
+                            '(Send to TV there, same Wi-Fi) or import a '
+                            'backup file exported from CineFinder.',
+                            style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.7)),
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(spacing: 10, runSpacing: 10, children: [
+                            FilledButton.icon(
+                              onPressed: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (_) =>
+                                        const ReceiveFromPhoneScreen()),
+                              ),
+                              icon: const Icon(Icons.qr_code_2_rounded),
+                              label: const Text('Receive from CineFinder'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                try {
+                                  final counts =
+                                      await importBackupFromFile();
+                                  if (!context.mounted || counts == null) {
+                                    return;
+                                  }
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                          content: Text(
+                                              'Imported: ${describeCounts(counts)}')));
+                                } catch (_) {
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                          content: Text(
+                                              'That file is not a CineFinder backup')));
+                                }
+                              },
+                              icon: const Icon(Icons.cloud_download_rounded),
+                              label: const Text('Import backup file'),
+                            ),
+                          ]),
+                        ]),
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               Row(children: [
                 Expanded(

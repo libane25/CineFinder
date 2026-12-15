@@ -90,6 +90,21 @@ bool isKidsSafe(MetaItem item) {
 List<MetaItem> kidsFilter(List<MetaItem> items) =>
     kKidsMode ? items.where(isKidsSafe).toList() : items;
 
+/// Detail-page block decision in the Kids build. A title that was
+/// already shown to the child (catalogue/search/library rows are all
+/// kids-filtered, Islamic Kids row is curated) must not become
+/// unplayable just because the full Cinemeta meta adds a genre like
+/// Mystery/Romance that the catalogue row did not carry — that left
+/// Play doing nothing on titles the app itself had offered. Only a
+/// known adult certification in the meta, or a title that was never
+/// kids-safe to begin with, blocks the detail page and its streams.
+bool kidsDetailBlocked(MetaItem shown, MetaItem meta) {
+  final age = certificationMaxAge(meta.certification);
+  if (age != null) return age > kKidsMaxAge;
+  if (isKidsSafe(shown)) return false;
+  return !isKidsSafe(meta);
+}
+
 bool isKidsSafeContinue(ContinueEntry e) => isKidsSafe(MetaItem(
     id: e.id,
     type: e.type,

@@ -148,11 +148,23 @@ class _HomeScreenState extends State<HomeScreen> {
         if (i < ts.length) trending.add(ts[i]);
       }
 
-      final hero =
-          dedupe(trending.where((m) => m.background != null).toList(), take: 6);
+      // Kids: the big hero posters are Islamic Kids titles only.
+      // The Islamic Kids row below still shows the full row.
+      final hero = (kKidsMode && islamicKids.isNotEmpty)
+          ? islamicKids
+              .where((m) =>
+                  (m.background != null && m.background!.isNotEmpty) ||
+                  (m.poster != null && m.poster!.isNotEmpty))
+              .take(6)
+              .toList()
+          : dedupe(trending.where((m) => m.background != null).toList(),
+              take: 6);
       final trendingRow = dedupe(trending);
       final popularMovies = dedupe(results[2]);
-      final top10 = popularMovies.take(10).toList();
+      // Kids: Top-10 big posters are Islamic Kids titles only too.
+      final top10 = (kKidsMode && islamicKids.isNotEmpty)
+          ? islamicKids.take(10).toList()
+          : popularMovies.take(10).toList();
       final popularSeries = dedupe(results[3]);
 
       final topRatedRaw = List<MetaItem>.of(results[4])
@@ -555,7 +567,12 @@ class _HomeScreenState extends State<HomeScreen> {
     return ValueListenableBuilder<MetaItem?>(
       valueListenable: _focusedItem,
       builder: (context, focused, _) {
-        final item = focused ?? _hero.first;
+        // Kids TV: big hero poster stays on Islamic Kids titles —
+        // focusing another row does not swap the hero to it.
+        final item = (focused != null &&
+                (!kKidsMode || isIslamicKidsTitle(focused.name)))
+            ? focused
+            : _hero.first;
         return SizedBox(
           height: 302,
           child: Stack(fit: StackFit.expand, children: [
