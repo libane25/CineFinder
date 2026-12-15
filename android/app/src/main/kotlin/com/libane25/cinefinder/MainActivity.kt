@@ -17,6 +17,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
+@androidx.media3.common.util.UnstableApi
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private val downloadActionReceiver = object : BroadcastReceiver() {
@@ -52,6 +53,10 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "cinefinder/media3",
+            Media3PlayerViewFactory(flutterEngine.dartExecutor.binaryMessenger)
+        )
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cinefinder/system")
         channel!!
             .setMethodCallHandler { call, result ->

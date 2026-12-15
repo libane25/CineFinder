@@ -1,0 +1,294 @@
+package com.libane25.cinefinder
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.platform.PlatformView
+import io.flutter.plugin.platform.PlatformViewFactory
+import io.flutter.plugin.common.StandardMessageCodec
+
+/**
+ * Native Media3 (ExoPlayer) platform view: the smooth primary engine on
+ * Android / Android TV. Dart owns all controls; this view only renders
+ * video + embedded subtitles and reports state/tracks/errors.
+ * media_kit (libmpv) remains the fallback for MKV/ASS/errors (Dart side).
+ */
+@UnstableApi
+class Media3PlayerViewFactory(private val messenger: BinaryMessenger) :
+    PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+    override fun create(context: Context, viewId: Int, args: Any?): PlatformView =
+        Media3PlayerView(context, messenger, viewId)
+}
+
+@UnstableApi
+class Media3PlayerView(
+    context: Context,
+    messenger: BinaryMessenger,
+    viewId: Int,
+) : PlatformView, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+
+    private val playerView = PlayerView(context).apply {
+        useController = false
+        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        setKeepContentOnPlayerReset(true)
+        setShutterBackgroundColor(android.graphics.Color.BLACK)
+    }
+    private val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setHandleAudioBecomingNoisy(true)
+        .build()
+    private val methodChannel =
+        MethodChannel(messenger, "cinefinder/media3/$viewId")
+    private val eventChannel =
+        EventChannel(messenger, "cinefinder/media3/$viewId/events")
+    private var events: EventChannel.EventSink? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var disposed = false
+    private var lastPositionMs = -1L
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (disposed) return
+            val pos = player.currentPosition
+            if (player.isPlaying && pos != lastPositionMs) {
+                lastPositionMs = pos
+                sendState()
+            }
+            handler.postDelayed(this, 250)
+        }
+    }
+
+    private val listener = object : Player.Listener {
+        override fun onPlaybackStateChanged(state: Int) {
+            sendState()
+            if (state == Player.STATE_ENDED) {
+                events?.success(mapOf("type" to "completed"))
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) = sendState()
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) = sendState()
+
+        override fun onTracksChanged(tracks: Tracks) = sendTracks(tracks)
+
+        override fun onPlayerError(error: PlaybackException) {
+            events?.success(
+                mapOf(
+                    "type" to "error",
+                    "message" to (error.message ?: "Media3 playback error"),
+                    "code" to error.errorCode,
+                    "positionMs" to player.currentPosition,
+                )
+            )
+        }
+    }
+
+    init {
+        playerView.player = player
+        player.addListener(listener)
+        methodChannel.setMethodCallHandler(this)
+        eventChannel.setStreamHandler(this)
+        handler.post(ticker)
+    }
+
+    override fun getView(): View = playerView
+
+    override fun onListen(arguments: Any?, sink: EventChannel.EventSink?) {
+        events = sink
+        sendState()
+        sendTracks(player.currentTracks)
+    }
+
+    override fun onCancel(arguments: Any?) {
+        events = null
+    }
+
+    private fun sendState() {
+        if (disposed) return
+        val duration = player.duration
+        events?.success(
+            mapOf(
+                "type" to "state",
+                "playing" to player.isPlaying,
+                "buffering" to (player.playbackState == Player.STATE_BUFFERING),
+                "positionMs" to player.currentPosition.coerceAtLeast(0),
+                "durationMs" to if (duration == C.TIME_UNSET) 0L else duration,
+            )
+        )
+    }
+
+    private fun sendTracks(tracks: Tracks) {
+        if (disposed) return
+        fun collect(type: Int): List<Map<String, Any?>> {
+            val out = mutableListOf<Map<String, Any?>>()
+            var index = 0
+            for (group in tracks.groups) {
+                if (group.type != type) continue
+                for (i in 0 until group.length) {
+                    val format = group.getTrackFormat(i)
+                    out.add(
+                        mapOf(
+                            "id" to index.toString(),
+                            "language" to format.language,
+                            "label" to format.label,
+                            "codec" to (format.codecs ?: format.sampleMimeType),
+                            "selected" to group.isTrackSelected(i),
+                        )
+                    )
+                    index++
+                }
+            }
+            return out
+        }
+        events?.success(
+            mapOf(
+                "type" to "tracks",
+                "audio" to collect(C.TRACK_TYPE_AUDIO),
+                "subtitle" to collect(C.TRACK_TYPE_TEXT),
+            )
+        )
+    }
+
+    /** Flattened track lookup matching the ids sent to Dart. */
+    private fun findTrack(type: Int, flatIndex: Int): Pair<Tracks.Group, Int>? {
+        var index = 0
+        for (group in player.currentTracks.groups) {
+            if (group.type != type) continue
+            for (i in 0 until group.length) {
+                if (index == flatIndex) return group to i
+                index++
+            }
+        }
+        return null
+    }
+
+    private fun selectTrack(type: Int, flatIndex: Int) {
+        val found = findTrack(type, flatIndex) ?: return
+        val (group, i) = found
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(type, false)
+            .setOverrideForType(
+                TrackSelectionOverride(group.mediaTrackGroup, i)
+            )
+            .build()
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (disposed) {
+            result.success(null)
+            return
+        }
+        when (call.method) {
+            "open" -> {
+                val args = call.arguments as? Map<*, *>
+                val url = args?.get("url")?.toString() ?: ""
+                val startMs = (args?.get("startMs") as? Number)?.toLong() ?: 0L
+                val audioLang = args?.get("audioLanguage")?.toString()
+                val subLang = args?.get("subtitleLanguage")?.toString()
+                val builder = player.trackSelectionParameters.buildUpon()
+                if (!audioLang.isNullOrBlank()) {
+                    builder.setPreferredAudioLanguage(audioLang)
+                }
+                if (subLang.isNullOrBlank()) {
+                    // No preferred subtitle language: embedded text off;
+                    // Dart overlay (external .srt/.vtt) still works.
+                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                } else {
+                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    builder.setPreferredTextLanguage(subLang)
+                }
+                player.trackSelectionParameters = builder.build()
+                val uri = if (url.startsWith("http://") ||
+                    url.startsWith("https://") || url.startsWith("content://")
+                ) {
+                    Uri.parse(url)
+                } else {
+                    Uri.fromFile(java.io.File(url))
+                }
+                player.setMediaItem(MediaItem.fromUri(uri), startMs)
+                player.prepare()
+                player.playWhenReady = true
+                result.success(null)
+            }
+            "play" -> { player.play(); result.success(null) }
+            "pause" -> { player.pause(); result.success(null) }
+            "seek" -> {
+                val ms = (call.arguments as? Number)?.toLong() ?: 0L
+                player.seekTo(ms.coerceAtLeast(0))
+                result.success(null)
+            }
+            "setRate" -> {
+                val rate = (call.arguments as? Number)?.toFloat() ?: 1f
+                player.setPlaybackSpeed(rate.coerceIn(0.25f, 3f))
+                result.success(null)
+            }
+            "setVolume" -> {
+                val v = (call.arguments as? Number)?.toFloat() ?: 1f
+                player.volume = v.coerceIn(0f, 1f)
+                result.success(null)
+            }
+            "setAspect" -> {
+                playerView.resizeMode = when (call.arguments?.toString()) {
+                    "Fill" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    "Stretch" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+                result.success(null)
+            }
+            "setAudioTrack" -> {
+                val idx = (call.arguments as? Number)?.toInt() ?: -1
+                if (idx >= 0) selectTrack(C.TRACK_TYPE_AUDIO, idx)
+                result.success(null)
+            }
+            "setSubtitleTrack" -> {
+                val idx = (call.arguments as? Number)?.toInt() ?: -1
+                if (idx < 0) {
+                    player.trackSelectionParameters =
+                        player.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                            .build()
+                } else {
+                    selectTrack(C.TRACK_TYPE_TEXT, idx)
+                }
+                result.success(null)
+            }
+            "stop" -> {
+                player.stop()
+                player.clearMediaItems()
+                result.success(null)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    override fun dispose() {
+        if (disposed) return
+        disposed = true
+        handler.removeCallbacks(ticker)
+        methodChannel.setMethodCallHandler(null)
+        eventChannel.setStreamHandler(null)
+        player.removeListener(listener)
+        playerView.player = null
+        player.release()
+    }
+}

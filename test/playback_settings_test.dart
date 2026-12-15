@@ -148,4 +148,21 @@ void main() {
     expect(qualityHeightLabel(2160), '4K');
     expect(qualityHeightLabel(1440), '2K');
   });
+  hybridRoutingTests();
+}
+
+void hybridRoutingTests() {
+  test('hybrid routing: Media3 primary, media_kit fallback', () {
+    expect(playerEngineFor('https://x/movie.mp4', isAndroid: true),
+        PlayerEngine.media3);
+    expect(playerEngineFor('https://x/live.m3u8', isAndroid: true),
+        PlayerEngine.media3);
+    expect(playerEngineFor('https://x/movie.mkv?token=1', isAndroid: true),
+        PlayerEngine.mediaKit);
+    expect(playerEngineFor('/storage/movie.AVI', isAndroid: true),
+        PlayerEngine.mediaKit);
+    expect(playerEngineFor('https://x/movie.mp4', isAndroid: false),
+        PlayerEngine.mediaKit);
+    expect(needsMediaKitFallback('https://x/a.webm'), isFalse);
+  });
 }

@@ -11,6 +11,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../api.dart';
+import '../media3_player.dart';
 import '../models.dart';
 import '../playback_settings.dart';
 import '../store.dart';
@@ -24,9 +25,12 @@ class _Cue {
   const _Cue(this.start, this.end, this.text);
 }
 
-/// Fullscreen player (libmpv via media_kit, so MKV works): tap controls,
-/// seek, ±10s, speed, consistent aspect modes, brightness/volume swipes,
-/// external .srt/.vtt subtitles with size + delay, resume saving, PiP.
+/// Fullscreen hybrid player: native Media3 (ExoPlayer) primary on
+/// Android/TV for smoothness, media_kit/libmpv fallback for MKV/ASS/
+/// errors and always on iOS. Same controls either engine: tap controls,
+/// seek, ±10s, speed, aspect modes, brightness/volume swipes, embedded
+/// + external subtitles with size/delay, quality switch, resume, PiP,
+/// autoplay-next, TV remote.
 class PlayerScreen extends StatefulWidget {
   final String url;
   final String title;
@@ -62,9 +66,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
   static const _aspectModes = ['Fit', 'Fill', 'Stretch', '16:9', '4:3'];
   static const _rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
-  late final Player _player;
-  late final VideoController _controller;
+  // media_kit is created lazily, only when the fallback engine runs.
+  Player? _player;
+  VideoController? _controller;
   final List<StreamSubscription<dynamic>> _subs = [];
+  final Media3Controller _media3 = Media3Controller();
+  PlayerEngine _engine = PlayerEngine.mediaKit;
+  bool _forceMediaKit = false; // ASS subtitle / Media3 error fallback
+  List<EmbeddedTrack> _audioTracks = const [];
+  List<EmbeddedTrack> _subtitleTracks = const [];
+  final Map<String, AudioTrack> _kitAudioById = {};
+  final Map<String, SubtitleTrack> _kitSubById = {};
+  String? _pendingEmbeddedSubKey;
 
   bool _showControls = true;
   bool _tvMenuMode = false; // TV: Up focuses top-bar buttons (quality/subs)
@@ -81,7 +94,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _hideTimer;
   Timer? _indicatorTimer;
   Timer? _saveTimer;
-  bool _seekedToStart = false;
 
   late String _url;
   late String _title;
@@ -92,7 +104,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Duration? _pendingSeek;
   String? _switchFromUrl;
   Duration _switchFromPosition = Duration.zero;
-  Tracks _tracks = const Tracks();
   bool _appliedTrackPrefs = false;
   bool _externalAssActive = false;
 
@@ -123,98 +134,272 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _subtitleOptions = widget.subtitleOptions;
     _providerName = widget.providerName;
     _streamQuality = widget.streamQuality;
-    _player = Player();
-    _controller = VideoController(_player);
     SystemChrome.setPreferredOrientations(
         [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     WakelockPlus.enable();
 
-    _subs.add(_player.stream.playing.listen((v) {
-      if (mounted) setState(() => _playing = v);
-    }));
-    _subs.add(_player.stream.buffering.listen((v) {
-      if (mounted) setState(() => _buffering = v);
-    }));
-    _subs.add(_player.stream.position.listen((v) {
-      if (mounted) setState(() => _position = v);
-    }));
-    _subs.add(_player.stream.duration.listen((v) async {
-      if (mounted) setState(() => _duration = v);
-      if (_pendingSeek != null && v > Duration.zero) {
-        final target = _pendingSeek!;
-        _pendingSeek = null;
-        _switchFromUrl = null;
-        await _player.seek(target);
-      } else if (!_seekedToStart &&
-          v > Duration.zero &&
-          widget.startPositionSec > 5) {
-        _seekedToStart = true;
-        await _player.seek(Duration(seconds: widget.startPositionSec));
-      }
-    }));
-    _subs.add(_player.stream.error.listen((e) {
-      if (!mounted) return;
-      if (_switchFromUrl != null) {
-        final back = _switchFromUrl!;
-        _switchFromUrl = null;
-        _pendingSeek = _switchFromPosition;
-        setState(() => _url = back);
-        _player.open(Media(back));
-        _showIndicator('Quality switch failed — back to previous source');
-      } else {
-        _showIndicator('Playback error — use Sources to pick another');
-      }
-    }));
-    _subs.add(_player.stream.tracks.listen(_onTracks));
-    _subs.add(_player.stream.completed.listen((done) {
-      if (done) _onCompleted();
-    }));
+    _media3.state.addListener(_onMedia3State);
+    _media3.onTracks = (audio, subtitle) {
+      if (_engine != PlayerEngine.media3 || !mounted) return;
+      _audioTracks = audio;
+      _subtitleTracks = subtitle;
+      _applyTrackPrefs();
+    };
+    _media3.onError = (message, position) {
+      if (!mounted || _engine != PlayerEngine.media3) return;
+      // Smooth engine failed (codec/container): fall back to libmpv
+      // at the same position instead of showing a dead player.
+      _switchFromUrl = null;
+      _showIndicator('Switching player…');
+      _switchToMediaKit(at: position);
+    };
+    _media3.onCompleted = () {
+      if (_engine == PlayerEngine.media3) _onCompleted();
+    };
 
     if (TvController.instance.isTv) {
       HardwareKeyboard.instance.addHandler(_onTvHardwareKey);
     }
-    _player.open(Media(_url));
+    _openCurrent(
+        startAt: widget.startPositionSec > 5
+            ? Duration(seconds: widget.startPositionSec)
+            : Duration.zero);
     _autoLoadPreferredSubtitle();
     _scheduleHide();
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _save());
   }
 
+  void _onMedia3State() {
+    if (!mounted || _engine != PlayerEngine.media3) return;
+    final st = _media3.state.value;
+    setState(() {
+      _playing = st.playing;
+      _buffering = st.buffering;
+      _position = st.position;
+      if (st.duration > Duration.zero) _duration = st.duration;
+    });
+  }
+
+  /// Create media_kit (libmpv) on first fallback/iOS use.
+  void _ensureMediaKit() {
+    if (_player != null) return;
+    final player = Player();
+    _player = player;
+    _controller = VideoController(player);
+    _subs.add(player.stream.playing.listen((v) {
+      if (mounted && _engine == PlayerEngine.mediaKit) {
+        setState(() => _playing = v);
+      }
+    }));
+    _subs.add(player.stream.buffering.listen((v) {
+      if (mounted && _engine == PlayerEngine.mediaKit) {
+        setState(() => _buffering = v);
+      }
+    }));
+    _subs.add(player.stream.position.listen((v) {
+      if (mounted && _engine == PlayerEngine.mediaKit) {
+        setState(() => _position = v);
+      }
+    }));
+    _subs.add(player.stream.duration.listen((v) async {
+      if (_engine != PlayerEngine.mediaKit) return;
+      if (mounted) setState(() => _duration = v);
+      if (_pendingSeek != null && v > Duration.zero) {
+        final target = _pendingSeek!;
+        _pendingSeek = null;
+        _switchFromUrl = null;
+        await player.seek(target);
+      }
+    }));
+    _subs.add(player.stream.error.listen((e) {
+      if (!mounted || _engine != PlayerEngine.mediaKit) return;
+      if (_switchFromUrl != null) {
+        final back = _switchFromUrl!;
+        _switchFromUrl = null;
+        setState(() => _url = back);
+        _forceMediaKit = false;
+        _openCurrent(startAt: _switchFromPosition);
+        _showIndicator('Quality switch failed — back to previous source');
+      } else {
+        _showIndicator('Playback error — use Sources to pick another');
+      }
+    }));
+    _subs.add(player.stream.tracks.listen(_onKitTracks));
+    _subs.add(player.stream.completed.listen((done) {
+      if (done && _engine == PlayerEngine.mediaKit) _onCompleted();
+    }));
+  }
+
+  /// Open [_url] on the right engine, preserving position/rate/volume.
+  void _openCurrent({Duration startAt = Duration.zero}) {
+    _engine = _forceMediaKit
+        ? PlayerEngine.mediaKit
+        : playerEngineFor(_url, isAndroid: Platform.isAndroid);
+    _audioTracks = const [];
+    _subtitleTracks = const [];
+    _buffering = true;
+    if (startAt > Duration.zero) _position = startAt;
+    final store = Store.instance;
+    if (_engine == PlayerEngine.media3) {
+      _player?.pause();
+      _media3.open(
+        _url,
+        startAt: startAt,
+        audioLanguage: store.audioLanguage,
+        subtitleLanguage: store.subtitleLanguage == kNoLanguage
+            ? null
+            : store.subtitleLanguage,
+      );
+      _media3.setAspect(_aspect);
+      _media3.setRate(_rate);
+      _media3.setVolume(_volume / 100);
+    } else {
+      _media3.stop();
+      _ensureMediaKit();
+      _pendingSeek = startAt > Duration.zero ? startAt : null;
+      _player!.open(Media(_url));
+      _player!.setRate(_rate);
+      _player!.setVolume(_volume);
+    }
+    if (mounted) setState(() {});
+  }
+
+  /// Fall back to libmpv (ASS subtitles / Media3 error), same position.
+  void _switchToMediaKit({Duration? at}) {
+    _forceMediaKit = true;
+    _appliedTrackPrefs = false;
+    _openCurrent(startAt: at ?? _position);
+  }
+
+  void _play() {
+    if (_engine == PlayerEngine.media3) {
+      _media3.play();
+    } else {
+      _player?.play();
+    }
+  }
+
+  void _pause() {
+    if (_engine == PlayerEngine.media3) {
+      _media3.pause();
+    } else {
+      _player?.pause();
+    }
+  }
+
+  Future<void> _seekTo(Duration target) async {
+    final t = target < Duration.zero ? Duration.zero : target;
+    if (_engine == PlayerEngine.media3) {
+      await _media3.seek(t);
+    } else {
+      await _player?.seek(t);
+    }
+  }
+
+  void _selectAudioTrack(EmbeddedTrack track) {
+    if (_engine == PlayerEngine.media3) {
+      _media3.setAudioTrack(track.id);
+    } else {
+      final raw = _kitAudioById[track.id];
+      if (raw != null) _player?.setAudioTrack(raw);
+    }
+  }
+
+  /// Null = embedded subtitles off (external cue overlay unaffected).
+  void _selectSubtitleTrack(EmbeddedTrack? track) {
+    if (_engine == PlayerEngine.media3) {
+      _media3.setSubtitleTrack(track?.id);
+    } else if (track == null) {
+      _player?.setSubtitleTrack(SubtitleTrack.no());
+    } else {
+      final raw = _kitSubById[track.id];
+      if (raw != null) _player?.setSubtitleTrack(raw);
+    }
+  }
+
   int get _seekStep => Store.instance.seekSeconds;
 
-  /// Apply preferred audio/subtitle language once real tracks arrive.
-  /// Embedded ASS/SSA tracks are rendered by libmpv/libass directly.
-  void _onTracks(Tracks tracks) {
-    _tracks = tracks;
-    if (_appliedTrackPrefs) return;
+  void _onKitTracks(Tracks tracks) {
+    if (_engine != PlayerEngine.mediaKit) return;
     final audio =
         tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
     final subs =
         tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').toList();
+    _kitAudioById
+      ..clear()
+      ..addEntries(audio.map((t) => MapEntry(t.id, t)));
+    _kitSubById
+      ..clear()
+      ..addEntries(subs.map((t) => MapEntry(t.id, t)));
+    _audioTracks = [
+      for (final t in audio)
+        EmbeddedTrack(
+            id: t.id, language: t.language, label: t.title, codec: t.codec)
+    ];
+    _subtitleTracks = [
+      for (final t in subs)
+        EmbeddedTrack(
+            id: t.id, language: t.language, label: t.title, codec: t.codec)
+    ];
+    _applyTrackPrefs();
+  }
+
+  /// Apply preferred audio/subtitle language once real tracks arrive.
+  /// Embedded ASS/SSA tracks are rendered by libmpv/libass directly.
+  void _applyTrackPrefs() {
+    final audio = _audioTracks;
+    final subs = _subtitleTracks;
+    if (_appliedTrackPrefs) return;
     if (audio.isEmpty && subs.isEmpty) return;
     _appliedTrackPrefs = true;
     final store = Store.instance;
     final ai = pickPreferredTrackIndex(
-      [for (final t in audio) (id: t.id, language: t.language, title: t.title)],
+      [for (final t in audio) (id: t.id, language: t.language, title: t.label)],
       store.audioLanguage,
     );
-    if (ai != null) _player.setAudioTrack(audio[ai]);
-    if (store.subtitleLanguage == kNoLanguage) {
-      if (!_externalAssActive && _cues.isEmpty) {
-        _player.setSubtitleTrack(SubtitleTrack.no());
+    if (ai != null) _selectAudioTrack(audio[ai]);
+    // A subtitle picked in the menu before an engine switch wins.
+    final pending = _pendingEmbeddedSubKey;
+    if (pending != null) {
+      _pendingEmbeddedSubKey = null;
+      for (final t in subs) {
+        if ('${t.label}|${t.language}|${t.codec}' == pending) {
+          _selectSubtitleTrack(t);
+          if (mounted) setState(() => _subtitleLabel = t.label ?? 'Embedded');
+          return;
+        }
       }
-    } else if (_cues.isEmpty && !_externalAssActive) {
+    }
+    if (_externalAssActive || _cues.isNotEmpty) {
+      // External subtitles are showing; keep embedded ones off so
+      // they never double up.
+      _selectSubtitleTrack(null);
+      return;
+    }
+    if (store.subtitleLanguage == kNoLanguage) {
+      _selectSubtitleTrack(null);
+    } else {
       final si = pickPreferredTrackIndex(
         [
-          for (final t in subs) (id: t.id, language: t.language, title: t.title)
+          for (final t in subs) (id: t.id, language: t.language, title: t.label)
         ],
         store.subtitleLanguage,
       );
       if (si != null) {
-        _player.setSubtitleTrack(subs[si]);
+        // Styled ASS/SSA belongs on libmpv, not Media3.
+        final codec = (subs[si].codec ?? '').toLowerCase();
+        if (_engine == PlayerEngine.media3 &&
+            (codec.contains('ass') || codec.contains('ssa'))) {
+          _pendingEmbeddedSubKey =
+              '${subs[si].label}|${subs[si].language}|${subs[si].codec}';
+          _switchToMediaKit();
+          return;
+        }
+        _selectSubtitleTrack(subs[si]);
         if (mounted) {
           setState(() => _subtitleLabel =
-              subs[si].title ?? languageLabel(store.subtitleLanguage));
+              subs[si].label ?? languageLabel(store.subtitleLanguage));
         }
       }
       // No match: keep player default.
@@ -224,7 +409,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _loadSubtitleOption(SubtitleOption opt) async {
     try {
       if (isAssSubtitle(opt.url)) {
-        await _player
+        // Styled ASS/SSA renders on libmpv only.
+        _externalAssActive = true;
+        if (_engine == PlayerEngine.media3) _switchToMediaKit();
+        _ensureMediaKit();
+        await _player!
             .setSubtitleTrack(SubtitleTrack.uri(opt.url, title: opt.label));
         if (!mounted) return;
         setState(() {
@@ -361,14 +550,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _externalAssActive = false;
       _cues = const [];
       _subtitleLabel = null;
-      _seekedToStart = true;
       _position = Duration.zero;
+      _duration = Duration.zero;
       _showControls = true;
     });
+    _forceMediaKit = false;
     if (TvController.instance.isTv) {
       HardwareKeyboard.instance.addHandler(_onTvHardwareKey);
     }
-    _player.open(Media(_url));
+    _openCurrent();
     _autoLoadPreferredSubtitle();
     _scheduleHide();
   }
@@ -402,7 +592,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final s in _subs) {
       s.cancel();
     }
-    _player.dispose();
+    _media3.state.removeListener(_onMedia3State);
+    _media3.stop();
+    _media3.dispose();
+    _player?.dispose();
     WakelockPlus.disable();
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -431,8 +624,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _seekBy(int seconds) async {
-    final target = _position + Duration(seconds: seconds);
-    await _player.seek(target < Duration.zero ? Duration.zero : target);
+    await _seekTo(_position + Duration(seconds: seconds));
     _showIndicator(seconds > 0 ? '+${seconds}s' : '${seconds}s');
   }
 
@@ -465,7 +657,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     setState(() {
       _cues = cues;
       _subtitleLabel = label;
+      _externalAssActive = false;
     });
+    if (cues.isNotEmpty) _selectSubtitleTrack(null);
     _showIndicator(
         cues.isEmpty ? 'No cues in subtitle file' : 'Subtitles: $label');
   }
@@ -509,7 +703,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final label = path.split('/').last;
       if (isAssSubtitle(label)) {
         // libmpv/libass renders styled ASS/SSA natively.
-        await _player.setSubtitleTrack(SubtitleTrack.uri(path, title: label));
+        _externalAssActive = true;
+        if (_engine == PlayerEngine.media3) _switchToMediaKit();
+        _ensureMediaKit();
+        await _player!.setSubtitleTrack(SubtitleTrack.uri(path, title: label));
         if (!mounted) return;
         setState(() {
           _cues = const [];
@@ -550,15 +747,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     _subtitleLabel = null;
                     _externalAssActive = false;
                   });
-                  _player.setSubtitleTrack(SubtitleTrack.no());
+                  _selectSubtitleTrack(null);
                   Navigator.pop(ctx);
                 },
               ),
-              for (final track in _tracks.subtitle
-                  .where((t) => t.id != 'auto' && t.id != 'no'))
+              for (final track in _subtitleTracks)
                 ListTile(
                   leading: const SettingsIcon(Icons.closed_caption_rounded),
-                  title: Text(track.title ??
+                  title: Text(track.label ??
                       (track.language == null
                           ? 'Embedded subtitle'
                           : languageLabel(normalizeLanguage(track.language) ??
@@ -566,14 +762,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   subtitle: track.codec == null
                       ? null
                       : Text(track.codec!.toUpperCase()),
+                  trailing:
+                      track.selected && _cues.isEmpty && !_externalAssActive
+                          ? const Icon(Icons.check)
+                          : null,
                   onTap: () {
+                    Navigator.pop(ctx);
                     setState(() {
                       _cues = const [];
-                      _subtitleLabel = track.title ?? 'Embedded';
+                      _subtitleLabel = track.label ?? 'Embedded';
                       _externalAssActive = false;
                     });
-                    _player.setSubtitleTrack(track);
-                    Navigator.pop(ctx);
+                    final codec = (track.codec ?? '').toLowerCase();
+                    if (_engine == PlayerEngine.media3 &&
+                        (codec.contains('ass') || codec.contains('ssa'))) {
+                      _pendingEmbeddedSubKey =
+                          '${track.label}|${track.language}|${track.codec}';
+                      _switchToMediaKit();
+                    } else {
+                      _selectSubtitleTrack(track);
+                    }
                   },
                 ),
               for (final opt in _subtitleOptions)
@@ -648,7 +856,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (stream.url == null || stream.url == _url) return;
     _switchFromUrl = _url;
     _switchFromPosition = _position;
-    _pendingSeek = _position;
     _save();
     setState(() {
       _url = stream.url!;
@@ -660,10 +867,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _subtitleLabel = null;
       _buffering = true;
     });
+    _forceMediaKit = false;
     if (TvController.instance.isTv) {
       HardwareKeyboard.instance.addHandler(_onTvHardwareKey);
     }
-    _player.open(Media(_url));
+    _openCurrent(startAt: _switchFromPosition);
     _autoLoadPreferredSubtitle();
     _showIndicator('Quality: ${stream.qualityLabel}');
     _scheduleHide();
@@ -726,6 +934,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               onTap: () {
                 setState(() => _aspect = mode);
                 Store.instance.setAspectMode(mode);
+                _media3.setAspect(mode);
                 Navigator.pop(ctx);
                 _showIndicator('Aspect: $mode');
               },
@@ -773,17 +982,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
               _showIndicator('Brightness ${(_brightness * 100).round()}%');
             } else {
               _volume = (_volume + delta * 100).clamp(0, 100);
-              _player.setVolume(_volume);
+              if (_engine == PlayerEngine.media3) {
+                _media3.setVolume(_volume / 100);
+              } else {
+                _player?.setVolume(_volume);
+              }
               _showIndicator('Volume ${_volume.round()}%');
             }
           },
           child: Stack(fit: StackFit.expand, children: [
-            Video(
-              controller: _controller,
-              fit: _fit,
-              aspectRatio: _aspectRatio,
-              controls: NoVideoControls,
-            ),
+            if (_engine == PlayerEngine.media3)
+              _aspectRatio == null
+                  ? Media3View(controller: _media3)
+                  : Center(
+                      child: AspectRatio(
+                        aspectRatio: _aspectRatio!,
+                        child: Media3View(controller: _media3),
+                      ),
+                    )
+            else if (_controller != null)
+              Video(
+                controller: _controller!,
+                fit: _fit,
+                aspectRatio: _aspectRatio,
+                controls: NoVideoControls,
+              ),
             if (_buffering)
               const Center(child: CircularProgressIndicator(color: kAccent)),
             if (cue != null)
@@ -930,7 +1153,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             final i =
                                 (_rates.indexOf(_rate) + 1) % _rates.length;
                             setState(() => _rate = _rates[i]);
-                            _player.setRate(_rate);
+                            if (_engine == PlayerEngine.media3) {
+                              _media3.setRate(_rate);
+                            } else {
+                              _player?.setRate(_rate);
+                            }
                             _showIndicator('Speed $_rate×');
                           },
                           child: Text('$_rate×',
@@ -998,8 +1225,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               child: Slider(
                                 value: maxMs > 0 ? posMs : 0,
                                 max: maxMs > 0 ? maxMs : 1,
-                                onChanged: (v) => _player
-                                    .seek(Duration(milliseconds: v.round())),
+                                onChanged: (v) =>
+                                    _seekTo(Duration(milliseconds: v.round())),
                               ),
                             ),
                           ),
@@ -1022,9 +1249,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Explicit play()/pause() from known state: playOrPause() could
     // no-op against a stale mpv state after buffering/seek on TV.
     if (_playing) {
-      _player.pause();
+      _pause();
     } else {
-      _player.play();
+      _play();
     }
     if (!_showControls) setState(() => _showControls = true);
     _scheduleHide();
@@ -1063,11 +1290,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return true;
     }
     if (key == LogicalKeyboardKey.mediaPlay) {
-      _player.play();
+      _play();
       return true;
     }
     if (key == LogicalKeyboardKey.mediaPause) {
-      _player.pause();
+      _pause();
       return true;
     }
     if (key == LogicalKeyboardKey.arrowRight ||

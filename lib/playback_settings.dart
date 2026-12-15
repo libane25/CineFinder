@@ -212,3 +212,37 @@ bool isAssSubtitle(String nameOrUrl) {
   final path = nameOrUrl.split('?').first.toLowerCase();
   return path.endsWith('.ass') || path.endsWith('.ssa');
 }
+
+/// Hybrid player routing (v1.4.5): Android/TV plays through native
+/// Media3 (ExoPlayer) for smoothness; media_kit/libmpv is the fallback
+/// for containers/codecs Media3 handles poorly (MKV, AVI, WMV...),
+/// styled ASS/SSA subtitles, and any Media3 playback error.
+/// iOS always uses media_kit. Pure so routing is unit-testable.
+enum PlayerEngine { media3, mediaKit }
+
+const _mediaKitExtensions = {
+  '.mkv',
+  '.avi',
+  '.wmv',
+  '.flv',
+  '.mpg',
+  '.mpeg',
+  '.m2ts',
+  '.vob',
+  '.rmvb',
+  '.ogv',
+  '.divx',
+};
+
+/// True when [url] should go straight to media_kit on Android.
+bool needsMediaKitFallback(String url) {
+  final path = url.split('?').first.split('#').first.toLowerCase();
+  return _mediaKitExtensions.any(path.endsWith);
+}
+
+PlayerEngine playerEngineFor(String url, {required bool isAndroid}) {
+  if (!isAndroid) return PlayerEngine.mediaKit;
+  return needsMediaKitFallback(url)
+      ? PlayerEngine.mediaKit
+      : PlayerEngine.media3;
+}

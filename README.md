@@ -5,7 +5,7 @@ Catalogue-first movies, series and live TV app for Android, Android TV and iOS (
 ## Features
 - Home sections (trending, popular, top rated, genres), search, detail + episodes
 - User-added Stremio add-on providers, stream cards
-- Player: MKV (libmpv), gestures, aspect modes, speed, subtitles incl. ASS, autoplay next episode, preferred audio/subtitle language, seek duration
+- Player: hybrid — native Media3/ExoPlayer primary on Android/TV for smoothness, libmpv fallback for MKV/ASS/errors (iOS: libmpv); gestures, aspect modes, speed, subtitles incl. ASS, quality switch, autoplay next episode, preferred audio/subtitle language, seek duration
 - Downloads with pause / resume (Range) / cancel, speed + ETA; downloads pause automatically when app backgrounds
 - Live TV via your own M3U playlist
 - Library, My List, Continue Watching, backup export/import, phone-to-TV transfer (QR)
