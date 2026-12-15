@@ -76,6 +76,19 @@ class Api {
     return out;
   }
 
+  /// Single-page Cinemeta title search (no kids deep-paging, no
+  /// filtering — caller decides). Used to resolve curated titles.
+  static Future<List<MetaItem>> searchCatalog(String type, String query) async {
+    final data = await _getJson(catalogUrl(type, 'top', search: query));
+    final metasRaw = data is Map ? data['metas'] : null;
+    final metas = metasRaw is List ? metasRaw : const [];
+    return metas
+        .whereType<Map>()
+        .map((m) => MetaItem.fromJson(Map<String, dynamic>.from(m)))
+        .where((m) => m.id.isNotEmpty)
+        .toList();
+  }
+
   static Future<({MetaItem meta, List<Episode> episodes})> meta(
       String type, String id) async {
     final data = await _getJson('$_cinemeta/meta/$type/$id.json');

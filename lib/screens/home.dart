@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../islamic_kids.dart';
 import '../kids.dart';
 import '../models.dart';
 import '../store.dart';
@@ -120,10 +121,15 @@ class _HomeScreenState extends State<HomeScreen> {
         _safe(Api.catalog('movie', 'imdbRating')), // top rated
         _safe(Api.catalog('movie', 'year')), // new releases
         for (final g in _genres) _safe(Api.catalog('movie', 'top', genre: g)),
+        // Kids build only: curated Islamic Kids row ([] otherwise).
+        _safe(loadIslamicKidsRow()),
       ]);
       if (!mounted) return;
 
-      final seen = <String>{};
+      final islamicKids = results[6 + _genres.length];
+      // Islamic Kids ids are claimed first so no title repeats in
+      // the hero or any row below it.
+      final seen = <String>{for (final m in islamicKids) m.id};
       List<MetaItem> dedupe(List<MetaItem> items, {int take = 20}) {
         final out = <MetaItem>[];
         for (final m in items) {
@@ -159,6 +165,9 @@ class _HomeScreenState extends State<HomeScreen> {
       final newReleases = dedupe(newRaw);
 
       final sections = <_Section>[
+        // First row on Kids home; absent in the standard build.
+        if (kKidsMode && islamicKids.isNotEmpty)
+          _Section('Islamic Kids', islamicKids),
         _Section('Trending Now', trendingRow),
         _Section('Popular Movies', popularMovies),
         _Section('Popular Series', popularSeries),
@@ -179,7 +188,11 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         _hero = hero;
         _top10 = top10;
-        _sections = sections.where((s) => s.items.length >= 4).toList();
+        _sections = sections
+            .where((s) => s.title == 'Islamic Kids'
+                ? s.items.isNotEmpty
+                : s.items.length >= 4)
+            .toList();
         _loading = false;
       });
     } catch (e) {
@@ -351,41 +364,55 @@ class _HomeScreenState extends State<HomeScreen> {
       else if (_genreGrid != null)
         _grid(_genreGrid!)
       else ...[
-        _continueRow(),
-        for (final section in _visibleSections) ...[
-          SectionRow(
-            title: section.title,
-            items: section.items,
-            onTap: _open,
-            autofocusFirst: section == _visibleSections.first &&
-                Store.instance.continueWatching.isEmpty,
-            onFocusItem: (m) {
-              if (!TvController.instance.isTv ||
-                  _focusedItem.value?.id == m.id) {
-                return;
-              }
-              // Debounce: swapping + decoding a full backdrop on every
-              // D-pad press is what made navigation feel like wading.
-              // Hero follows once focus settles for 200ms.
-              _heroFocusTimer?.cancel();
-              _heroFocusTimer = Timer(const Duration(milliseconds: 200), () {
-                if (mounted) _focusedItem.value = m;
-              });
-            },
-            onSeeAll: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => SectionGridScreen(
-                    title: section.title, items: section.items),
-              ),
-            ),
-          ),
-          if (section.title == 'Popular Movies' &&
-              _filter == 'All' &&
-              !TvController.instance.isTv)
-            Top10Row(items: _top10, onTap: _open),
+        // Kids: Islamic Kids is the first row, above Continue
+        // Watching. Standard build order is unchanged.
+        if (kKidsMode &&
+            _visibleSections.isNotEmpty &&
+            _visibleSections.first.title == 'Islamic Kids') ...[
+          _sectionRow(_visibleSections.first, autofocus: true),
+          _continueRow(),
+          for (final section in _visibleSections.skip(1)) _sectionRow(section),
+        ] else ...[
+          _continueRow(),
+          for (var i = 0; i < _visibleSections.length; i++)
+            _sectionRow(_visibleSections[i],
+                autofocus: i == 0 && Store.instance.continueWatching.isEmpty),
         ],
       ],
+    ]);
+  }
+
+  Widget _sectionRow(_Section section, {bool autofocus = false}) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SectionRow(
+        title: section.title,
+        items: section.items,
+        onTap: _open,
+        autofocusFirst: autofocus,
+        onFocusItem: (m) {
+          if (!TvController.instance.isTv || _focusedItem.value?.id == m.id) {
+            return;
+          }
+          // Debounce: swapping + decoding a full backdrop on every
+          // D-pad press is what made navigation feel like wading.
+          // Hero follows once focus settles for 200ms.
+          _heroFocusTimer?.cancel();
+          _heroFocusTimer = Timer(const Duration(milliseconds: 200), () {
+            if (mounted) _focusedItem.value = m;
+          });
+        },
+        onSeeAll: () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) =>
+                SectionGridScreen(title: section.title, items: section.items),
+          ),
+        ),
+      ),
+      if (section.title == 'Popular Movies' &&
+          _filter == 'All' &&
+          !TvController.instance.isTv)
+        Top10Row(items: _top10, onTap: _open),
     ]);
   }
 
