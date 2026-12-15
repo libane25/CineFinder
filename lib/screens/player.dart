@@ -251,9 +251,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _resetBrightness() {
     if (!_brightnessTouched) return;
     _brightnessTouched = false;
-    if (Platform.isAndroid) {
-      _channel.invokeMethod('setBrightness', -1);
-    }
+    _channel.invokeMethod('setBrightness', -1).catchError((_) => null);
   }
 
   @override
@@ -1260,9 +1258,9 @@ class _PlayerScreenState extends State<PlayerScreen>
             if (details.globalPosition.dx < w / 2) {
               _brightness = (_brightness + delta).clamp(0.02, 1.0);
               _brightnessTouched = true;
-              if (Platform.isAndroid) {
-                _channel.invokeMethod('setBrightness', _brightness);
-              }
+              _channel
+                  .invokeMethod('setBrightness', _brightness)
+                  .catchError((_) => null);
               _showIndicator('Brightness ${(_brightness * 100).round()}%');
             } else {
               _volume = (_volume + delta * 100).clamp(0, 100);
