@@ -70,3 +70,8 @@ jobs:
           name: CineFinder-Kids-Android-APK
           path: build/app/outputs/flutter-apk/app-kids-release.apk
           if-no-files-found: error
+
+# Build only: no write access. Release publishing is limited to the
+# CineFinder Kids Release workflow, which declares contents: write.
+permissions:
+  contents: read
