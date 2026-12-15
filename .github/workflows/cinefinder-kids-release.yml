@@ -61,9 +61,9 @@ jobs:
 
           CineFinder Kids is published in its own release, separate from the standard CineFinder Android release.
 
-          - Kid-focused home and family/kids discovery rows
-          - Parental PIN settings and restricted browsing
-          - Same core catalogue and player as CineFinder
+          - Kids-only build, locked to Kids mode at compile time
+          - No setting or PIN can switch it to the adult catalogue
+          - Age-rating filtered catalogue for kids
 
           ### Install
 
