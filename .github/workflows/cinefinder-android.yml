@@ -41,15 +41,24 @@ jobs:
         env:
           CINEFINDER_KEYSTORE_BASE64: ${{ secrets.CINEFINDER_KEYSTORE_BASE64 }}
         run: echo "$CINEFINDER_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/cinefinder-release.jks"
-      - name: Build release APK (arm64)
+      - name: Build standard release APK (arm64)
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/cinefinder-release.jks
           KEYSTORE_PASSWORD: ${{ secrets.CINEFINDER_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.CINEFINDER_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.CINEFINDER_KEY_PASSWORD }}
-        run: flutter build apk --release --target-platform android-arm,android-arm64 --build-number=$((1000 + GITHUB_RUN_NUMBER))
+        run: flutter build apk --release --flavor standard -t lib/main.dart --target-platform android-arm,android-arm64 --build-number=$((1000 + GITHUB_RUN_NUMBER))
+      - name: Build kids release APK (arm64)
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/cinefinder-release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.CINEFINDER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.CINEFINDER_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.CINEFINDER_KEY_PASSWORD }}
+        run: flutter build apk --release --flavor kids -t lib/main_kids.dart --target-platform android-arm,android-arm64 --build-number=$((1000 + GITHUB_RUN_NUMBER))
       - uses: actions/upload-artifact@v4
         with:
           name: CineFinder-Android-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: |
+            build/app/outputs/flutter-apk/app-standard-release.apk
+            build/app/outputs/flutter-apk/app-kids-release.apk
           if-no-files-found: error
