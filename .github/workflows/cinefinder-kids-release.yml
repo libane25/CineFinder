@@ -4,6 +4,12 @@ name: CineFinder Kids Release
 # CineFinder Android release. Run this after the standard release for a
 # version exists: it moves the Kids APK into a dedicated kids-v<version>
 # release and removes it from the standard android-v<version> release.
+# The Kids release is not marked Latest, so the standard edition keeps
+# that label. Note: this repo's Actions token was refused when creating a
+# release together with a brand-new tag, so the tag is created first and
+# the release is then created for the existing tag; if that is ever
+# refused too, create the kids-v<version> release once in the GitHub UI
+# and rerun this workflow, which will attach the APK and finish the split.
 on:
   workflow_dispatch:
     inputs:
@@ -74,10 +80,11 @@ jobs:
 
             if gh release view "$kids_tag" > /dev/null 2>&1; then
               gh release upload "$kids_tag" "dist/$kids_asset" --clobber
-              gh release edit "$kids_tag" --title "CineFinder Kids Android v${version}" --notes-file kids-notes.md
+              gh release edit "$kids_tag" --title "CineFinder Kids Android v${version}" --notes-file kids-notes.md --latest=false
             else
               target="$(gh api "repos/${GH_REPO}/commits/${standard_tag}" --jq .sha)"
-              gh release create "$kids_tag" "dist/$kids_asset" --target "$target" --title "CineFinder Kids Android v${version}" --notes-file kids-notes.md
+              gh api --method POST "repos/${GH_REPO}/git/refs" -f ref="refs/tags/${kids_tag}" -f sha="$target" > /dev/null || echo "Tag $kids_tag may already exist; continuing."
+              gh release create "$kids_tag" "dist/$kids_asset" --title "CineFinder Kids Android v${version}" --notes-file kids-notes.md --latest=false
             fi
           fi
 
