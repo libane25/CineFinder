@@ -60,5 +60,13 @@ jobs:
           name: CineFinder-Android-APK
           path: |
             build/app/outputs/flutter-apk/app-standard-release.apk
-            build/app/outputs/flutter-apk/app-kids-release.apk
+            
+          if-no-files-found: error
+      # CineFinder Kids is released separately from the standard edition,
+      # so its APK gets its own artifact instead of being bundled above.
+      - name: Upload Kids APK artifact (separate release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: CineFinder-Kids-Android-APK
+          path: build/app/outputs/flutter-apk/app-kids-release.apk
           if-no-files-found: error
