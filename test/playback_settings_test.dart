@@ -1,6 +1,8 @@
 import 'package:cinefinder/api.dart';
 import 'package:cinefinder/models.dart';
+import 'package:cinefinder/screens/player.dart';
 import 'package:cinefinder/screens/search.dart';
+import 'package:flutter/material.dart';
 import 'package:cinefinder/playback_settings.dart';
 import 'package:cinefinder/store.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -84,15 +86,18 @@ void main() {
         'subtitleLanguage': 'en',
         'autoplayNext': false,
         'seekSeconds': 30,
+        'playerPortrait': true,
       },
     });
     expect(store.audioLanguage, 'sv');
     expect(store.subtitleLanguage, 'en');
     expect(store.autoplayNext, isFalse);
     expect(store.seekSeconds, 30);
+    expect(store.playerPortrait, isTrue);
     final settings = store.exportPayload()['settings'] as Map<String, dynamic>;
     expect(settings['audioLanguage'], 'sv');
     expect(settings['seekSeconds'], 30);
+    expect(settings['playerPortrait'], isTrue);
     // Invalid values are ignored, not crashing.
     await store.mergePayload({
       'settings': {'audioLanguage': 'zz', 'seekSeconds': 99},
@@ -149,6 +154,35 @@ void main() {
     expect(qualityHeightLabel(1440), '2K');
   });
   hybridRoutingTests();
+
+  test('player orientation: vertical and horizontal axes', () {
+    expect(
+        playerOrientationNames(portrait: true), ['portraitUp', 'portraitDown']);
+    expect(playerOrientationNames(portrait: false),
+        ['landscapeLeft', 'landscapeRight']);
+    expect(kAspectModes, ['Fit', 'Fill', 'Stretch', '16:9', '4:3']);
+  });
+
+  testWidgets('aspect sheet shows all alternatives in landscape',
+      (tester) async {
+    tester.view.physicalSize = const Size(800, 360);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    String? picked;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: AspectRatioSheet(selected: 'Fill', onSelected: (m) => picked = m),
+      ),
+    ));
+    for (final mode in kAspectModes) {
+      expect(find.text(mode), findsOneWidget, reason: mode);
+      // Every alternative is on screen, not cut off below the edge.
+      expect(tester.getBottomRight(find.text(mode)).dy, lessThanOrEqualTo(360),
+          reason: mode);
+    }
+    await tester.tap(find.text('4:3'));
+    expect(picked, '4:3');
+  });
 }
 
 void hybridRoutingTests() {

@@ -246,3 +246,13 @@ PlayerEngine playerEngineFor(String url, {required bool isAndroid}) {
       ? PlayerEngine.mediaKit
       : PlayerEngine.media3;
 }
+
+/// Aspect modes shown in the player sheet, in display order.
+const kAspectModes = ['Fit', 'Fill', 'Stretch', '16:9', '4:3'];
+
+/// Orientation axis names for the player rotation toggle. Vertical
+/// allows both portrait directions, horizontal both landscape ones,
+/// so the phone can still be flipped either way within the axis.
+List<String> playerOrientationNames({required bool portrait}) => portrait
+    ? const ['portraitUp', 'portraitDown']
+    : const ['landscapeLeft', 'landscapeRight'];

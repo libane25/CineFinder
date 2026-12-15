@@ -31,6 +31,50 @@ class _Cue {
 /// seek, ±10s, speed, aspect modes, brightness/volume swipes, embedded
 /// + external subtitles with size/delay, quality switch, resume, PiP,
 /// autoplay-next, TV remote.
+
+/// Aspect-ratio picker. Scrollable and compact so every alternative
+/// (Fit/Fill/Stretch/16:9/4:3) is reachable in landscape, where the
+/// old fixed Column sheet cut the list off below the screen edge.
+class AspectRatioSheet extends StatelessWidget {
+  final String selected;
+  final ValueChanged<String> onSelected;
+  const AspectRatioSheet(
+      {super.key, required this.selected, required this.onSelected});
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.92),
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const ListTile(
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              minTileHeight: 44,
+              title: Text('Aspect ratio',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+            ),
+            for (final mode in kAspectModes)
+              ListTile(
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                minTileHeight: 44,
+                title: Text(mode),
+                trailing: mode == selected
+                    ? const Icon(Icons.check, color: kAccent)
+                    : null,
+                onTap: () => onSelected(mode),
+              ),
+            const SizedBox(height: 8),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
 class PlayerScreen extends StatefulWidget {
   final String url;
   final String title;
@@ -63,7 +107,7 @@ class PlayerScreen extends StatefulWidget {
 
 class _PlayerScreenState extends State<PlayerScreen> {
   static const _channel = MethodChannel('cinefinder/system');
-  static const _aspectModes = ['Fit', 'Fill', 'Stretch', '16:9', '4:3'];
+  static const _aspectModes = kAspectModes;
   static const _rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
   // media_kit is created lazily, only when the fallback engine runs.
@@ -88,6 +132,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Duration _duration = Duration.zero;
   double _rate = 1.0;
   String _aspect = 'Fit';
+  bool _portrait = false; // vertical (true) vs horizontal player
   double _brightness = 0.6;
   double _volume = 100;
   String? _indicator;
@@ -134,8 +179,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _subtitleOptions = widget.subtitleOptions;
     _providerName = widget.providerName;
     _streamQuality = widget.streamQuality;
-    SystemChrome.setPreferredOrientations(
-        [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    _portrait = !TvController.instance.isTv && Store.instance.playerPortrait;
+    _applyOrientation();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     WakelockPlus.enable();
 
@@ -168,6 +213,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _autoLoadPreferredSubtitle();
     _scheduleHide();
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _save());
+  }
+
+  /// Lock to the chosen axis (both directions within it), so the
+  /// player supports vertical and horizontal viewing.
+  void _applyOrientation() {
+    SystemChrome.setPreferredOrientations(_portrait
+        ? [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown]
+        : [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+  }
+
+  void _toggleOrientation() {
+    setState(() => _portrait = !_portrait);
+    Store.instance.setPlayerPortrait(_portrait);
+    _applyOrientation();
+    _showIndicator(_portrait ? 'Vertical' : 'Horizontal');
+    _scheduleHide();
   }
 
   void _onMedia3State() {
@@ -881,37 +942,48 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final options = _qualityOptions;
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: kSurface,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const ListTile(
-              title: Text('Quality',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18))),
-          for (final s in options)
-            ListTile(
-              leading: const SettingsIcon(Icons.high_quality_rounded),
-              title: Text(s.qualityLabel),
-              subtitle: Text(s.headline),
-              trailing: s.url == _url
-                  ? const Icon(Icons.check, color: kAccent)
-                  : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                _switchQuality(s);
-              },
-            ),
-          ListTile(
-            leading: const SettingsIcon(Icons.list_rounded),
-            title: const Text('All sources'),
-            subtitle: const Text('Back to the source list'),
-            onTap: () {
-              Navigator.pop(ctx);
-              Navigator.pop(context);
-            },
+        child: ConstrainedBox(
+          constraints:
+              BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.92),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const ListTile(
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  minTileHeight: 44,
+                  title: Text('Quality',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w800, fontSize: 18))),
+              for (final s in options)
+                ListTile(
+                  leading: const SettingsIcon(Icons.high_quality_rounded),
+                  title: Text(s.qualityLabel),
+                  subtitle: Text(s.headline),
+                  trailing: s.url == _url
+                      ? const Icon(Icons.check, color: kAccent)
+                      : null,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _switchQuality(s);
+                  },
+                ),
+              ListTile(
+                leading: const SettingsIcon(Icons.list_rounded),
+                title: const Text('All sources'),
+                subtitle: const Text('Back to the source list'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  Navigator.pop(context);
+                },
+              ),
+            ]),
           ),
-        ]),
+        ),
       ),
     );
   }
@@ -919,27 +991,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _aspectMenu() {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: kSurface,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const ListTile(
-              title: Text('Aspect ratio',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18))),
-          for (final mode in _aspectModes)
-            ListTile(
-              title: Text(mode),
-              trailing: mode == _aspect ? const Icon(Icons.check) : null,
-              onTap: () {
-                setState(() => _aspect = mode);
-                Store.instance.setAspectMode(mode);
-                _media3.setAspect(mode);
-                Navigator.pop(ctx);
-                _showIndicator('Aspect: $mode');
-              },
-            ),
-        ]),
+      builder: (ctx) => AspectRatioSheet(
+        selected: _aspect,
+        onSelected: (mode) {
+          setState(() => _aspect = mode);
+          Store.instance.setAspectMode(mode);
+          _media3.setAspect(mode);
+          Navigator.pop(ctx);
+          _showIndicator('Aspect: $mode');
+        },
       ),
     );
   }
@@ -952,6 +1016,59 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final ss = s.toString().padLeft(2, '0');
     return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
   }
+
+  /// Top-bar controls: quality, aspect, speed, subtitles, rotation
+  /// (vertical/horizontal toggle) and PiP.
+  List<Widget> _playerTopControls() => [
+        if (_qualityOptions.length > 1)
+          TextButton(
+            onPressed: _qualityMenu,
+            child: Text(_streamQuality ?? _qualityOptions.first.qualityLabel,
+                style: const TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.w800)),
+          ),
+        TextButton(
+          onPressed: _aspectMenu,
+          child: Text(_aspect, style: const TextStyle(color: Colors.white)),
+        ),
+        TextButton(
+          onPressed: () {
+            final i = (_rates.indexOf(_rate) + 1) % _rates.length;
+            setState(() => _rate = _rates[i]);
+            if (_engine == PlayerEngine.media3) {
+              _media3.setRate(_rate);
+            } else {
+              _player?.setRate(_rate);
+            }
+            _showIndicator('Speed $_rate×');
+          },
+          child: Text('$_rate×', style: const TextStyle(color: Colors.white)),
+        ),
+        IconButton(
+          icon: const Icon(Icons.subtitles_outlined),
+          tooltip: 'Subtitles',
+          onPressed: _subtitleMenu,
+        ),
+        if (!TvController.instance.isTv)
+          IconButton(
+            icon: Icon(_portrait
+                ? Icons.stay_current_landscape_outlined
+                : Icons.stay_current_portrait_outlined),
+            tooltip: _portrait ? 'Horizontal' : 'Vertical',
+            onPressed: _toggleOrientation,
+          ),
+        IconButton(
+          icon: const Icon(Icons.picture_in_picture_alt_outlined),
+          tooltip: 'Picture-in-picture',
+          onPressed: () async {
+            try {
+              await _channel.invokeMethod('enterPip');
+            } catch (_) {
+              _showIndicator('Picture-in-picture unavailable');
+            }
+          },
+        ),
+      ];
 
   @override
   Widget build(BuildContext context) {
@@ -1120,65 +1237,34 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                   child: SafeArea(
                     child: Column(children: [
-                      Row(children: [
-                        IconButton(
+                      // Narrow (vertical) screens get the controls on
+                      // their own scrollable row so nothing overflows
+                      // or gets cut off; wide screens keep one row.
+                      LayoutBuilder(builder: (ctx, constraints) {
+                        final back = IconButton(
                           focusNode: _tvTopBarNode,
                           icon: const Icon(Icons.arrow_back),
                           onPressed: () => Navigator.pop(context),
-                        ),
-                        Expanded(
+                        );
+                        final title = Expanded(
                           child: Text(_title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                   fontWeight: FontWeight.w700, fontSize: 16)),
-                        ),
-                        if (_qualityOptions.length > 1)
-                          TextButton(
-                            onPressed: _qualityMenu,
-                            child: Text(
-                                _streamQuality ??
-                                    _qualityOptions.first.qualityLabel,
-                                style: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w800)),
+                        );
+                        if (constraints.maxWidth >= 620) {
+                          return Row(
+                              children: [back, title, ..._playerTopControls()]);
+                        }
+                        return Column(children: [
+                          Row(children: [back, title]),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(children: _playerTopControls()),
                           ),
-                        TextButton(
-                          onPressed: _aspectMenu,
-                          child: Text(_aspect,
-                              style: const TextStyle(color: Colors.white)),
-                        ),
-                        TextButton(
-                          onPressed: () {
-                            final i =
-                                (_rates.indexOf(_rate) + 1) % _rates.length;
-                            setState(() => _rate = _rates[i]);
-                            if (_engine == PlayerEngine.media3) {
-                              _media3.setRate(_rate);
-                            } else {
-                              _player?.setRate(_rate);
-                            }
-                            _showIndicator('Speed $_rate×');
-                          },
-                          child: Text('$_rate×',
-                              style: const TextStyle(color: Colors.white)),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.subtitles_outlined),
-                          onPressed: _subtitleMenu,
-                        ),
-                        IconButton(
-                          icon:
-                              const Icon(Icons.picture_in_picture_alt_outlined),
-                          onPressed: () async {
-                            try {
-                              await _channel.invokeMethod('enterPip');
-                            } catch (_) {
-                              _showIndicator('Picture-in-picture unavailable');
-                            }
-                          },
-                        ),
-                      ]),
+                        ]);
+                      }),
                       const Spacer(),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,

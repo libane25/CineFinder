@@ -20,6 +20,7 @@ class Store extends ChangeNotifier {
   List<Provider> providers = [];
   String m3uUrl = '';
   String aspectMode = 'Fit';
+  bool playerPortrait = false; // vertical player orientation
   String tvMode = 'auto'; // auto | on | off
   String audioLanguage = 'en';
   String subtitleLanguage = kNoLanguage;
@@ -39,6 +40,7 @@ class Store extends ChangeNotifier {
         _readList('providers').map((j) => Provider.fromJson(j)).toList();
     m3uUrl = _prefs.getString('m3uUrl') ?? '';
     aspectMode = _prefs.getString('aspectMode') ?? 'Fit';
+    playerPortrait = _prefs.getBool('playerPortrait') ?? false;
     tvMode = _prefs.getString('tvMode') ?? 'auto';
     if (!const {'auto', 'on', 'off'}.contains(tvMode)) tvMode = 'auto';
     audioLanguage = _prefs.getString('audioLanguage') ?? 'en';
@@ -148,6 +150,11 @@ class Store extends ChangeNotifier {
     await _prefs.setString('aspectMode', mode);
   }
 
+  Future<void> setPlayerPortrait(bool portrait) async {
+    playerPortrait = portrait;
+    await _prefs.setBool('playerPortrait', portrait);
+  }
+
   Future<void> setTvMode(String mode) async {
     tvMode = mode;
     await _prefs.setString('tvMode', mode);
@@ -198,6 +205,7 @@ class Store extends ChangeNotifier {
         'm3uUrl': m3uUrl,
         'settings': {
           'aspectMode': aspectMode,
+          'playerPortrait': playerPortrait,
           'audioLanguage': audioLanguage,
           'subtitleLanguage': subtitleLanguage,
           'autoplayNext': autoplayNext,
@@ -270,6 +278,9 @@ class Store extends ChangeNotifier {
       if (const {'Fit', 'Fill', 'Stretch', '16:9', '4:3'}
           .contains(settings['aspectMode'])) {
         await setAspectMode(settings['aspectMode'] as String);
+      }
+      if (settings['playerPortrait'] is bool) {
+        await setPlayerPortrait(settings['playerPortrait'] as bool);
       }
       if (isValidLanguageCode(settings['audioLanguage']?.toString())) {
         await setAudioLanguage(settings['audioLanguage'].toString());
