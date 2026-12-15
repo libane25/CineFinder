@@ -189,18 +189,39 @@ List<StreamItem> qualityOptionsFor(
   return [for (final h in heights) byHeight[h]!];
 }
 
-/// Best direct stream for autoplay: same provider first, then preferred
-/// quality. Hash-only streams never auto-pick.
+/// Netflix-style teaser timing: prefetch the next episode's stream
+/// two minutes before the end so Play-next is instant, and surface
+/// the teaser card in the last 45 seconds (credits) instead of only
+/// after playback has already stopped.
+const kNextPrefetchWindow = Duration(seconds: 120);
+const kNextTeaserWindow = Duration(seconds: 45);
+
+bool shouldPrefetchNext(Duration position, Duration duration) =>
+    duration > Duration.zero &&
+    position > Duration.zero &&
+    duration - position <= kNextPrefetchWindow;
+
+bool shouldShowNextTeaser(Duration position, Duration duration) =>
+    duration > Duration.zero &&
+    position > Duration.zero &&
+    duration - position <= kNextTeaserWindow;
+
+/// Best direct stream for autoplay/next-episode: the quality the
+/// user is actually watching ([retainedHeight], e.g. a manual 4K
+/// pick on TV) is retained across episodes first, then same
+/// provider, then preferred quality. Hash-only never auto-picks.
 StreamItem? pickBestStream(
   List<StreamItem> streams, {
   String? providerName,
   String? quality,
   int preferredHeight = 1080,
+  int? retainedHeight,
 }) {
   final direct = streams.where((s) => s.isDirect).toList();
   if (direct.isEmpty) return null;
   int score(StreamItem s) {
     var v = 0;
+    if (retainedHeight != null && s.qualityHeight == retainedHeight) v += 4;
     if (providerName != null && s.providerName == providerName) v += 2;
     if (quality != null && s.quality == quality) v += 1;
     return v;

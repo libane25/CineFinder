@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../api.dart';
@@ -169,15 +170,34 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _appliedTrackPrefs = false;
   bool _externalAssActive = false;
 
-  // Autoplay-next state.
-  Episode? _nextEpisode;
+  // Netflix-style next-episode state: stream prefetched near the
+  // end, teaser card in the credits, Play-next anytime.
+  late List<StreamItem> _alternatives;
+  Episode? _nextEpisode; // episode the resolved stream belongs to
   StreamItem? _nextStream;
+  List<StreamItem> _nextAlternatives = const [];
   List<SubtitleOption> _nextSubs = const [];
   bool _resolvingNext = false;
   String? _nextError;
-  int _countdown = 0;
-  Timer? _countdownTimer;
-  bool _autoplayCancelled = false;
+  bool _teaserVisible = false;
+  bool _teaserDismissed = false; // per episode; also stops autoplay
+  bool _completed = false;
+  bool _playNextWhenReady = false;
+  final FocusNode _teaserPlayNode = FocusNode();
+  final FocusNode _teaserDismissNode = FocusNode();
+
+  Episode? get _upNext => nextEpisodeAfter(widget.episodes, _episodeId);
+
+  // Session choices retained across episodes (and quality switches):
+  // audio language/label and subtitle off/embedded/provider choice.
+  // Quality retention lives in _streamQuality/_providerName plus the
+  // retained-height stream pick.
+  String? _sessionAudioLanguage;
+  String? _sessionAudioLabel;
+  bool _sessionSubtitleOff = false;
+  String? _sessionSubtitleLanguage;
+  String? _sessionSubtitleLabel;
+  bool _sessionSubtitleIsProvider = false;
 
   List<_Cue> _cues = const [];
   String? _subtitleLabel;
@@ -196,6 +216,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _subtitleOptions = widget.subtitleOptions;
     _providerName = widget.providerName;
     _streamQuality = widget.streamQuality;
+    _alternatives = widget.alternatives;
     _portrait = !TvController.instance.isTv && Store.instance.playerPortrait;
     WidgetsBinding.instance.addObserver(this);
     _applyOrientation();
@@ -236,9 +257,12 @@ class _PlayerScreenState extends State<PlayerScreen>
         startAt: widget.startPositionSec > 5
             ? Duration(seconds: widget.startPositionSec)
             : Duration.zero);
-    _autoLoadPreferredSubtitle();
+    _loadSessionSubtitle();
     _scheduleHide();
-    _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _save());
+    _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _save();
+      _onPositionTick();
+    });
   }
 
   /// Lock to the chosen axis (both directions within it), so the
@@ -292,6 +316,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     // platform-view overlay) stutters video on weak TV hardware.
     // Only rebuild when something visible can change: controls up,
     // play/buffer flip, or external subtitle cue timing.
+    _onPositionTick();
     if (changed || _showControls || _cues.isNotEmpty) {
       setState(() {});
     }
@@ -323,6 +348,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (!mounted || _engine != PlayerEngine.mediaKit) return;
       final secondChanged = v.inSeconds != _position.inSeconds;
       _position = v;
+      if (secondChanged) _onPositionTick();
       if (secondChanged && (_showControls || _cues.isNotEmpty)) {
         setState(() {});
       }
@@ -370,7 +396,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     _audioTracks = const [];
     _subtitleTracks = const [];
     _selectedAudioId = null;
-    _userPickedAudio = false;
     _videoAspect = null;
     _buffering = true;
     if (startAt > Duration.zero) _position = startAt;
@@ -502,8 +527,17 @@ class _PlayerScreenState extends State<PlayerScreen>
     final audio = _audioTracks;
     final subs = _subtitleTracks;
     final store = Store.instance;
-    if (!_userPickedAudio && audio.isNotEmpty) {
-      final ai = pickBestAudioTrackIndex(
+    if (audio.isNotEmpty) {
+      // A track the user picked this session (e.g. Swedish 5.1 in
+      // episode 1) is retained: exact label first, then best quality
+      // in that language. Otherwise best audio in preferred language.
+      int? ai;
+      if (_userPickedAudio && _sessionAudioLabel != null) {
+        final exact =
+            audio.indexWhere((t) => t.label == _sessionAudioLabel);
+        if (exact >= 0) ai = exact;
+      }
+      ai ??= pickBestAudioTrackIndex(
         [
           for (final t in audio)
             (
@@ -515,7 +549,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               bitrate: t.bitrate
             )
         ],
-        store.audioLanguage,
+        _sessionAudioLanguage ?? store.audioLanguage,
       );
       if (ai != null && audio[ai].id != _selectedAudioId) {
         _selectAudioTrack(audio[ai]);
@@ -536,20 +570,28 @@ class _PlayerScreenState extends State<PlayerScreen>
         }
       }
     }
+    if (_sessionSubtitleOff || _sessionSubtitleIsProvider) {
+      // User turned subtitles off, or a provider subtitle is being
+      // loaded for this episode: keep embedded ones off (no doubling,
+      // and Off stays Off across episodes).
+      _selectSubtitleTrack(null);
+      return;
+    }
     if (_externalAssActive || _cues.isNotEmpty) {
       // External subtitles are showing; keep embedded ones off so
       // they never double up.
       _selectSubtitleTrack(null);
       return;
     }
-    if (store.subtitleLanguage == kNoLanguage) {
+    final subPref = _sessionSubtitleLanguage ?? store.subtitleLanguage;
+    if (subPref == kNoLanguage) {
       _selectSubtitleTrack(null);
     } else {
       final si = pickPreferredTrackIndex(
         [
           for (final t in subs) (id: t.id, language: t.language, title: t.label)
         ],
-        store.subtitleLanguage,
+        subPref,
       );
       if (si != null) {
         // Styled ASS/SSA belongs on libmpv, not Media3.
@@ -564,7 +606,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         _selectSubtitleTrack(subs[si]);
         if (mounted) {
           setState(() => _subtitleLabel =
-              subs[si].label ?? languageLabel(store.subtitleLanguage));
+              subs[si].label ?? languageLabel(subPref));
         }
       }
       // No match: keep player default.
@@ -597,52 +639,107 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  /// Auto-load a provider subtitle matching the preferred language.
-  void _autoLoadPreferredSubtitle() {
-    final pref = Store.instance.subtitleLanguage;
+  /// Load the subtitle for this episode: the provider subtitle the
+  /// user chose last episode (same language), else the preferred
+  /// language. Explicit Off and embedded choices load nothing here.
+  void _loadSessionSubtitle() {
+    if (_sessionSubtitleOff) return;
+    if (_sessionSubtitleLanguage != null && !_sessionSubtitleIsProvider) {
+      return; // embedded track, applied in _applyTrackPrefs
+    }
+    final pref =
+        _sessionSubtitleLanguage ?? Store.instance.subtitleLanguage;
     if (pref == kNoLanguage) return;
     for (final opt in _subtitleOptions) {
-      if (trackMatchesLanguage(opt.lang, opt.label, pref)) {
+      if (opt.label == _sessionSubtitleLabel ||
+          trackMatchesLanguage(opt.lang, opt.label, pref)) {
+        _sessionSubtitleIsProvider = true;
+        _sessionSubtitleLanguage = pref;
         _loadSubtitleOption(opt);
         return;
       }
     }
   }
 
-  void _onCompleted() {
-    _save();
-    final store = Store.instance;
-    if (!store.autoplayNext || _autoplayCancelled) return;
-    final next = nextEpisodeAfter(widget.episodes, _episodeId);
+  /// Prefetch + teaser timing, called on position ticks. Cheap:
+  /// only setState when the teaser actually appears.
+  void _onPositionTick() {
+    if (!mounted || _completed) return;
+    final next = _upNext;
     if (next == null) return;
-    setState(() {
-      _nextEpisode = next;
-      _nextStream = null;
-      _nextError = null;
-      _countdown = 8;
-      _showControls = true;
-    });
-    _resolveNext(next);
-    _countdownTimer?.cancel();
-    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted) {
-        t.cancel();
-        return;
-      }
-      setState(() => _countdown--);
-      if (_countdown <= 0) {
-        t.cancel();
-        if (_nextStream != null) {
-          _playNext();
-        }
-        // If still resolving/failed, overlay stays with Play/Choose
-        // actions instead of failing silently.
-      }
+    if (shouldPrefetchNext(_position, _duration) &&
+        _nextEpisode?.id != next.id &&
+        !_resolvingNext) {
+      _resolveNext(next);
+    }
+    if (!_teaserVisible &&
+        !_teaserDismissed &&
+        shouldShowNextTeaser(_position, _duration)) {
+      setState(() => _teaserVisible = true);
+      _focusTeaserOnTv();
+    }
+  }
+
+  void _focusTeaserOnTv() {
+    if (!TvController.instance.isTv || _tvMenuMode) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _teaserVisible) _teaserPlayNode.requestFocus();
     });
   }
 
+  void _onCompleted() {
+    _save();
+    _completed = true;
+    final next = _upNext;
+    if (next == null) return;
+    if (Store.instance.autoplayNext && !_teaserDismissed) {
+      // Credits already ended: go straight to the next episode
+      // (stream was prefetched), no extra countdown wait.
+      _goNextEpisode();
+      return;
+    }
+    if (!_teaserDismissed && mounted) {
+      setState(() => _teaserVisible = true);
+      _focusTeaserOnTv();
+      if (_nextEpisode?.id != next.id && !_resolvingNext) {
+        _resolveNext(next);
+      }
+    }
+  }
+
+  /// Next-episode button / teaser Play / autoplay: instant when the
+  /// prefetch landed, otherwise resolve now and play when ready.
+  void _goNextEpisode() {
+    final next = _upNext;
+    if (next == null) return;
+    if (_nextEpisode?.id == next.id && _nextStream != null) {
+      _playNext();
+      return;
+    }
+    _playNextWhenReady = true;
+    if (mounted) {
+      setState(() {
+        _teaserVisible = true;
+        _teaserDismissed = false;
+      });
+    }
+    _showIndicator('Finding next episode…');
+    if (!_resolvingNext) _resolveNext(next);
+  }
+
+  int? get _currentQualityHeight {
+    for (final a in _alternatives) {
+      if (a.url == _url && a.qualityHeight != null) return a.qualityHeight;
+    }
+    final m = RegExp(r'(2160|1440|1080|720|480|360)')
+        .firstMatch(_streamQuality ?? '');
+    return m == null ? null : int.parse(m.group(1)!);
+  }
+
   Future<void> _resolveNext(Episode next) async {
-    setState(() => _resolvingNext = true);
+    if (_resolvingNext) return;
+    _resolvingNext = true;
+    if (mounted) setState(() => _nextError = null);
     try {
       final providers =
           Store.instance.providers.where((p) => p.hasStreams).toList();
@@ -651,30 +748,40 @@ class _PlayerScreenState extends State<PlayerScreen>
           Api.streams(p, widget.meta?.type ?? 'series', next.id)
               .catchError((_) => <StreamItem>[]),
       ]);
+      final all = results.expand((s) => s).toList();
       final best = pickBestStream(
-        results.expand((s) => s).toList(),
+        all,
         providerName: _providerName,
         quality: _streamQuality,
         preferredHeight: effectivePreferredQuality(
             Store.instance.preferredQuality,
             isTv: TvController.instance.isTv),
+        // Retain the quality actually being watched (manual 4K
+        // included) instead of dropping back to the setting.
+        retainedHeight: _currentQualityHeight,
       );
       final subProviders =
           Store.instance.providers.where((p) => p.hasSubtitles).toList();
       final subs = await Future.wait([
         for (final p in subProviders)
-          Api.subtitles(p, widget.meta?.type ?? 'series', next.id),
+          Api.subtitles(p, widget.meta?.type ?? 'series', next.id)
+              .catchError((_) => <SubtitleOption>[]),
       ]);
-      if (!mounted || _nextEpisode?.id != next.id) return;
+      if (!mounted || _upNext?.id != next.id) return;
       setState(() {
         _resolvingNext = false;
+        _nextEpisode = next;
         _nextStream = best;
+        _nextAlternatives = all;
         _nextSubs = subs.expand((s) => s).toList();
         if (best == null) {
           _nextError = 'No direct stream found for the next episode.';
+          _playNextWhenReady = false;
+          _teaserVisible = true;
         }
       });
-      if (best != null && _countdown <= 0 && !_autoplayCancelled) {
+      if (best != null && _playNextWhenReady) {
+        _playNextWhenReady = false;
         _playNext();
       }
     } catch (_) {
@@ -682,17 +789,17 @@ class _PlayerScreenState extends State<PlayerScreen>
       setState(() {
         _resolvingNext = false;
         _nextError = 'Could not load streams for the next episode.';
+        _playNextWhenReady = false;
+        _teaserVisible = true;
       });
     }
   }
 
-  void _cancelAutoplay() {
-    _countdownTimer?.cancel();
+  void _dismissTeaser() {
     setState(() {
-      _autoplayCancelled = true;
-      _nextEpisode = null;
-      _nextStream = null;
-      _nextError = null;
+      _teaserDismissed = true;
+      _teaserVisible = false;
+      _playNextWhenReady = false;
     });
   }
 
@@ -700,7 +807,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     final next = _nextEpisode;
     final stream = _nextStream;
     if (next == null || stream?.url == null) return;
-    _countdownTimer?.cancel();
     _save();
     setState(() {
       _url = stream!.url!;
@@ -708,11 +814,17 @@ class _PlayerScreenState extends State<PlayerScreen>
       _title =
           '${widget.meta?.name ?? _title} · S${next.season} E${next.number}';
       _subtitleOptions = _nextSubs;
+      _alternatives = _nextAlternatives;
       _providerName = stream.providerName;
       _streamQuality = stream.quality;
       _nextEpisode = null;
       _nextStream = null;
+      _nextAlternatives = const [];
       _nextError = null;
+      _teaserVisible = false;
+      _teaserDismissed = false;
+      _completed = false;
+      _playNextWhenReady = false;
       _appliedTrackPrefs = false;
       _externalAssActive = false;
       _cues = const [];
@@ -722,11 +834,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       _showControls = true;
     });
     _forceMediaKit = false;
-    if (TvController.instance.isTv) {
-      HardwareKeyboard.instance.addHandler(_onTvHardwareKey);
-    }
     _openCurrent();
-    _autoLoadPreferredSubtitle();
+    _loadSessionSubtitle();
     _scheduleHide();
   }
 
@@ -759,7 +868,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _hideTimer?.cancel();
     _indicatorTimer?.cancel();
     _saveTimer?.cancel();
-    _countdownTimer?.cancel();
+    _teaserPlayNode.dispose();
+    _teaserDismissNode.dispose();
     for (final s in _subs) {
       s.cancel();
     }
@@ -919,6 +1029,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                     _cues = const [];
                     _subtitleLabel = null;
                     _externalAssActive = false;
+                    _sessionSubtitleOff = true;
+                    _sessionSubtitleLanguage = null;
+                    _sessionSubtitleLabel = null;
+                    _sessionSubtitleIsProvider = false;
                   });
                   _selectSubtitleTrack(null);
                   Navigator.pop(ctx);
@@ -945,6 +1059,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                       _cues = const [];
                       _subtitleLabel = track.label ?? 'Embedded';
                       _externalAssActive = false;
+                      _sessionSubtitleOff = false;
+                      _sessionSubtitleLanguage =
+                          normalizeLanguage(track.language);
+                      _sessionSubtitleLabel = track.label;
+                      _sessionSubtitleIsProvider = false;
                     });
                     final codec = (track.codec ?? '').toLowerCase();
                     if (_engine == PlayerEngine.media3 &&
@@ -966,6 +1085,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                       : null,
                   onTap: () async {
                     Navigator.pop(ctx);
+                    setState(() {
+                      _sessionSubtitleOff = false;
+                      _sessionSubtitleLanguage =
+                          normalizeLanguage(opt.lang) ??
+                              _sessionSubtitleLanguage;
+                      _sessionSubtitleLabel = opt.label;
+                      _sessionSubtitleIsProvider = true;
+                    });
                     await _loadSubtitleOption(opt);
                   },
                 ),
@@ -1086,6 +1213,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                   onTap: () {
                     Navigator.pop(ctx);
                     _userPickedAudio = true;
+                    _sessionAudioLanguage =
+                        normalizeLanguage(track.language);
+                    _sessionAudioLabel = track.label;
                     _selectAudioTrack(track);
                     setState(() {});
                     _showIndicator('Audio: ${_audioTrackTitle(track)}');
@@ -1100,7 +1230,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   List<StreamItem> get _qualityOptions =>
-      qualityOptionsFor(widget.alternatives, providerName: _providerName);
+      qualityOptionsFor(_alternatives, providerName: _providerName);
 
   void _switchQuality(StreamItem stream) {
     if (stream.url == null || stream.url == _url) return;
@@ -1116,13 +1246,15 @@ class _PlayerScreenState extends State<PlayerScreen>
       _cues = const [];
       _subtitleLabel = null;
       _buffering = true;
+      // New quality must carry into the next episode too: drop the
+      // prefetched pick so it re-resolves at the retained height.
+      _nextEpisode = null;
+      _nextStream = null;
     });
     _forceMediaKit = false;
-    if (TvController.instance.isTv) {
-      HardwareKeyboard.instance.addHandler(_onTvHardwareKey);
-    }
     _openCurrent(startAt: _switchFromPosition);
-    _autoLoadPreferredSubtitle();
+    _loadSessionSubtitle();
+    _onPositionTick();
     _showIndicator('Quality: ${stream.qualityLabel}');
     _scheduleHide();
   }
@@ -1265,6 +1397,13 @@ class _PlayerScreenState extends State<PlayerScreen>
           tooltip: _portrait ? 'Horizontal' : 'Vertical',
           onPressed: _toggleOrientation,
         ),
+      if (_upNext != null)
+        IconButton(
+          focusNode: next(),
+          icon: const Icon(Icons.skip_next_rounded),
+          tooltip: 'Next episode',
+          onPressed: _goNextEpisode,
+        ),
       IconButton(
         focusNode: next(),
         icon: const Icon(Icons.picture_in_picture_alt_outlined),
@@ -1402,60 +1541,95 @@ class _PlayerScreenState extends State<PlayerScreen>
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                 ),
               ),
-            if (_nextEpisode != null)
+            if (_teaserVisible && _upNext != null)
               Positioned(
                 right: 24,
-                bottom: 110,
-                child: Glass(
-                  radius: 20,
-                  padding: const EdgeInsets.all(16),
-                  child: SizedBox(
-                    width: 300,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('Up next',
+                bottom: portraitLayout ? 150 : 104,
+                child: AnimatedSlide(
+                  offset: Offset.zero,
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOut,
+                  child: Glass(
+                    radius: 20,
+                    padding: const EdgeInsets.all(14),
+                    child: SizedBox(
+                      width: 320,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(children: [
+                            if (_upNext!.thumbnail != null) ...[
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: CachedNetworkImage(
+                                  imageUrl: _upNext!.thumbnail!,
+                                  width: 96,
+                                  height: 54,
+                                  fit: BoxFit.cover,
+                                  errorWidget: (_, __, ___) =>
+                                      const SizedBox(width: 96, height: 54),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                            ],
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Up next',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13)),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'S${_upNext!.season} E${_upNext!.number} · ${_upNext!.title}',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ]),
+                          const SizedBox(height: 8),
+                          Text(
+                            _nextError ??
+                                (_resolvingNext || _playNextWhenReady
+                                    ? 'Finding stream…'
+                                    : _completed
+                                        ? 'Ready'
+                                        : Store.instance.autoplayNext
+                                            ? 'Playing when this episode ends'
+                                            : 'Tap Play next when ready'),
                             style: TextStyle(
-                                fontWeight: FontWeight.w800, fontSize: 13)),
-                        const SizedBox(height: 4),
-                        Text(
-                          'S${_nextEpisode!.season} E${_nextEpisode!.number} · ${_nextEpisode!.title}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          _nextError ??
-                              (_resolvingNext
-                                  ? 'Finding stream…'
-                                  : _countdown > 0
-                                      ? 'Playing in $_countdown s'
-                                      : 'Ready'),
-                          style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.75)),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(children: [
-                          FilledButton(
-                            onPressed: _nextStream == null ? null : _playNext,
-                            child: const Text('Play now'),
+                                color: Colors.white.withValues(alpha: 0.75)),
                           ),
-                          const SizedBox(width: 10),
-                          TextButton(
-                            onPressed: _cancelAutoplay,
-                            child: const Text('Cancel',
-                                style: TextStyle(color: Colors.white)),
-                          ),
-                          if (_nextError != null)
+                          const SizedBox(height: 12),
+                          Row(children: [
+                            FilledButton.icon(
+                              focusNode: _teaserPlayNode,
+                              onPressed: _goNextEpisode,
+                              icon: const Icon(Icons.skip_next_rounded),
+                              label: const Text('Play next'),
+                            ),
+                            const SizedBox(width: 10),
                             TextButton(
-                              onPressed: () => Navigator.pop(context),
-                              child: const Text('Choose stream',
+                              focusNode: _teaserDismissNode,
+                              onPressed: _dismissTeaser,
+                              child: const Text('Watch credits',
                                   style: TextStyle(color: Colors.white)),
                             ),
-                        ]),
-                      ],
+                            if (_nextError != null)
+                              TextButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text('Choose stream',
+                                    style: TextStyle(color: Colors.white)),
+                              ),
+                          ]),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -1521,7 +1695,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                           IconButton(
                             iconSize: 40,
                             icon: const Icon(Icons.replay_10),
-                            onPressed: () => _seekBy(-_seekStep),
+                            tooltip: 'Back 10 seconds',
+                            onPressed: () => _seekBy(-10),
                           ),
                           const SizedBox(width: 28),
                           Container(
@@ -1540,8 +1715,18 @@ class _PlayerScreenState extends State<PlayerScreen>
                           IconButton(
                             iconSize: 40,
                             icon: const Icon(Icons.forward_10),
-                            onPressed: () => _seekBy(_seekStep),
+                            tooltip: 'Forward 10 seconds',
+                            onPressed: () => _seekBy(10),
                           ),
+                          if (_upNext != null) ...[
+                            const SizedBox(width: 20),
+                            IconButton(
+                              iconSize: 40,
+                              icon: const Icon(Icons.skip_next_rounded),
+                              tooltip: 'Next episode',
+                              onPressed: _goNextEpisode,
+                            ),
+                          ],
                         ],
                       ),
                       const Spacer(),
@@ -1551,7 +1736,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                           child: Text(
                             _tvMenuMode
                                 ? '◀ ▶ choose · OK select · ▼ back'
-                                : 'OK play/pause · ◀ ▶ seek · ▲ menu',
+                                : _teaserVisible
+                                    ? '◀ ▶ choose · OK select · Back watch credits'
+                                    : 'OK play/pause · ◀ ▶ seek · ▲ menu',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                                 fontSize: 12.5,
@@ -1617,6 +1804,41 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (!mounted || event is KeyUpEvent) return false;
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return false;
+    if (event.logicalKey == LogicalKeyboardKey.mediaTrackNext) {
+      if (event is! KeyRepeatEvent) _goNextEpisode();
+      return true;
+    }
+    // Teaser focused: Left/Right move Play next <-> Watch credits,
+    // OK activates the focused button, Back dismisses the teaser
+    // (and stops autoplay) instead of leaving the player.
+    if (_teaserVisible &&
+        (_teaserPlayNode.hasFocus || _teaserDismissNode.hasFocus)) {
+      final k = event.logicalKey;
+      if (k == LogicalKeyboardKey.arrowLeft) {
+        _teaserPlayNode.requestFocus();
+        return true;
+      }
+      if (k == LogicalKeyboardKey.arrowRight) {
+        _teaserDismissNode.requestFocus();
+        return true;
+      }
+      if (k == LogicalKeyboardKey.goBack ||
+          k == LogicalKeyboardKey.browserBack ||
+          k == LogicalKeyboardKey.escape) {
+        _dismissTeaser();
+        return true;
+      }
+      if (k == LogicalKeyboardKey.enter ||
+          k == LogicalKeyboardKey.select ||
+          k == LogicalKeyboardKey.space ||
+          k == LogicalKeyboardKey.gameButtonA) {
+        return false; // activate focused teaser button
+      }
+      if (k == LogicalKeyboardKey.arrowUp ||
+          k == LogicalKeyboardKey.arrowDown) {
+        return true; // stay on the teaser
+      }
+    }
     if (_tvMenuMode) {
       final k = event.logicalKey;
       if (k == LogicalKeyboardKey.goBack ||

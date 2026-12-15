@@ -68,6 +68,42 @@ void main() {
     expect(pickBestStream([streams.last]), isNull);
   });
 
+  test('next episode teaser/prefetch timing near the end', () {
+    const dur = Duration(minutes: 42);
+    expect(shouldPrefetchNext(const Duration(minutes: 20), dur), isFalse);
+    expect(shouldPrefetchNext(const Duration(minutes: 40, seconds: 30), dur),
+        isTrue);
+    expect(shouldShowNextTeaser(const Duration(minutes: 40), dur), isFalse);
+    expect(
+        shouldShowNextTeaser(const Duration(minutes: 41, seconds: 30), dur),
+        isTrue);
+    expect(shouldShowNextTeaser(Duration.zero, Duration.zero), isFalse);
+  });
+
+  test('next episode retains watched quality, even manual 4K', () {
+    final streams = [
+      StreamItem.fromJson('Mine', {'url': 'https://x/a.mkv', 'name': '1080p'}),
+      StreamItem.fromJson('Other', {'url': 'https://x/b.mkv', 'name': '2160p'}),
+      StreamItem.fromJson('Mine', {'url': 'https://x/c.mkv', 'name': '720p'}),
+    ];
+    // Watching 4K: retained over same-provider 1080p and TV cap pref.
+    expect(
+        pickBestStream(streams,
+                providerName: 'Mine',
+                preferredHeight: 1080,
+                retainedHeight: 2160)
+            ?.url,
+        'https://x/b.mkv');
+    // Watching 1080p: same provider + retained height wins.
+    expect(
+        pickBestStream(streams,
+                providerName: 'Mine',
+                preferredHeight: 2160,
+                retainedHeight: 1080)
+            ?.url,
+        'https://x/a.mkv');
+  });
+
   test('ass subtitle detection', () {
     expect(isAssSubtitle('movie.ass'), isTrue);
     expect(isAssSubtitle('https://x/subs.SSA?token=1'), isTrue);
