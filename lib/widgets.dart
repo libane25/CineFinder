@@ -107,7 +107,17 @@ class Glass extends StatelessWidget {
   final Widget child;
   final double radius;
   final EdgeInsetsGeometry? padding;
-  const Glass({super.key, required this.child, this.radius = 28, this.padding});
+
+  /// Dense dark fake glass for floating chrome over scrolling content
+  /// (bottom pill): glassy rim/highlight, but near-opaque dark fill so
+  /// posters underneath do not show through or wash out labels.
+  final bool dense;
+  const Glass(
+      {super.key,
+      required this.child,
+      this.radius = 28,
+      this.padding,
+      this.dense = false});
 
   @override
   Widget build(BuildContext context) {
@@ -117,15 +127,31 @@ class Glass extends StatelessWidget {
         padding: padding,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+          border: Border.all(
+              color: Colors.white.withValues(alpha: dense ? 0.22 : 0.18)),
+          boxShadow: dense
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.45),
+                    blurRadius: 24,
+                    offset: const Offset(0, 10),
+                  ),
+                ]
+              : null,
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [
-              Colors.white.withValues(alpha: 0.16),
-              Colors.white.withValues(alpha: 0.07),
-              Colors.white.withValues(alpha: 0.04),
-            ],
+            colors: dense
+                ? const [
+                    Color(0xF21C1C22),
+                    Color(0xEB141418),
+                    Color(0xE60E0E12),
+                  ]
+                : [
+                    Colors.white.withValues(alpha: 0.16),
+                    Colors.white.withValues(alpha: 0.07),
+                    Colors.white.withValues(alpha: 0.04),
+                  ],
             stops: const [0, 0.45, 1],
           ),
         ),

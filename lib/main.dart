@@ -192,6 +192,7 @@ class _ShellState extends State<Shell> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 380),
                 child: Glass(
+                  dense: true,
                   radius: 999,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
@@ -267,7 +268,7 @@ class _ShellState extends State<Shell> {
                       size: 24,
                       color: _index == i
                           ? Colors.white
-                          : Colors.white.withValues(alpha: 0.65)),
+                          : Colors.white.withValues(alpha: 0.85)),
                   const SizedBox(height: 3),
                   Text(_tabs[i].$3,
                       maxLines: 1,
@@ -337,7 +338,7 @@ class _NavItem extends StatelessWidget {
                     size: 23,
                     color: selected
                         ? Colors.white
-                        : Colors.white.withValues(alpha: 0.65)),
+                        : Colors.white.withValues(alpha: 0.85)),
               ),
               const SizedBox(height: 2),
               FittedBox(
@@ -350,7 +351,7 @@ class _NavItem extends StatelessWidget {
                     fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
                     color: selected
                         ? Colors.white
-                        : Colors.white.withValues(alpha: 0.65),
+                        : Colors.white.withValues(alpha: 0.85),
                   ),
                 ),
               ),
