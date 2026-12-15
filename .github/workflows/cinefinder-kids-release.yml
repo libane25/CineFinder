@@ -2,8 +2,8 @@ name: CineFinder Kids Release
 
 # CineFinder Kids gets its own GitHub Release, separate from the standard
 # CineFinder Android release. Run this after the standard release for a
-# version exists: it moves the Kids APK into a dedicated
-# kids-v<version>-android release and removes it from the standard one.
+# version exists: it moves the Kids APK into a dedicated kids-v<version>
+# release and removes it from the standard android-v<version> release.
 on:
   workflow_dispatch:
     inputs:
@@ -40,9 +40,9 @@ jobs:
             exit 1
           fi
 
-          standard_tag="v${version}-android"
-          kids_tag="kids-v${version}-android"
-          kids_asset="CineFinder-Kids-v${version}-android.apk"
+          standard_tag="android-v${version}"
+          kids_tag="kids-v${version}"
+          kids_asset="CineFinder-Kids-v${version//./}.apk"
           standard_url="https://github.com/${GH_REPO}/releases/tag/${standard_tag}"
           kids_url="https://github.com/${GH_REPO}/releases/tag/${kids_tag}"
 
@@ -92,7 +92,7 @@ jobs:
 
           # Point the standard release notes at the separate Kids release.
           gh release view "$standard_tag" --json body --jq .body > standard-notes.md
-          grep -v -F "$kids_asset" standard-notes.md | grep -v -F "Kids edition:" > standard-notes-clean.md || true
+          grep -v -F "$kids_asset" standard-notes.md | grep -v -F "Kids APK:" > standard-notes-clean.md || true
           if ! grep -Fq "$kids_url" standard-notes-clean.md; then
             printf '\n> **CineFinder Kids** is released separately: %s\n' "$kids_url" >> standard-notes-clean.md
           fi
