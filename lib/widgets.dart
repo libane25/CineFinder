@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -100,8 +98,11 @@ class SettingsIcon extends StatelessWidget {
   }
 }
 
-/// Frosted-glass container: blur + translucent fill + hairline highlight,
-/// the "iOS 27 glassy" look applied to Material 3 surfaces.
+/// Fake-glass container: translucent gradient fill + hairline border +
+/// top highlight. Guardrail: NO BackdropFilter anywhere (player, cards,
+/// bars) — real backdrop blur costs a full saveLayer per frame while
+/// scrolling/focusing/playing and stutters on phone and 32-bit TV alike.
+/// The gradient + border sells the glass look at zero blur cost.
 class Glass extends StatelessWidget {
   final Widget child;
   final double radius;
@@ -110,34 +111,25 @@ class Glass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final box = Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Colors.white.withValues(alpha: 0.14),
-            Colors.white.withValues(alpha: 0.04),
-          ],
-        ),
-      ),
-      child: child,
-    );
-    // Backdrop blur is the single most expensive effect on a 32-bit TV
-    // box (full-screen saveLayer every frame while scrolling/focusing).
-    // TV gets the same translucent look without the blur pass.
-    if (TvController.instance.isTv) {
-      return ClipRRect(borderRadius: BorderRadius.circular(radius), child: box);
-    }
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: box,
+      child: Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Colors.white.withValues(alpha: 0.16),
+              Colors.white.withValues(alpha: 0.07),
+              Colors.white.withValues(alpha: 0.04),
+            ],
+            stops: const [0, 0.45, 1],
+          ),
+        ),
+        child: child,
       ),
     );
   }
@@ -152,22 +144,22 @@ PreferredSizeWidget glassAppBar(BuildContext context, String title,
     surfaceTintColor: Colors.transparent,
     elevation: 0,
     actions: actions,
-    flexibleSpace: TvController.instance.isTv
-        ? Container(color: kBg.withValues(alpha: 0.92))
-        : ClipRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: kBg.withValues(alpha: 0.55),
-                  border: Border(
-                    bottom:
-                        BorderSide(color: Colors.white.withValues(alpha: 0.10)),
-                  ),
-                ),
-              ),
-            ),
-          ),
+    // Fake glass: translucent fill + hairline, no BackdropFilter.
+    flexibleSpace: Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            kBg.withValues(alpha: 0.92),
+            kBg.withValues(alpha: 0.78),
+          ],
+        ),
+        border: Border(
+          bottom: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+        ),
+      ),
+    ),
   );
 }
 

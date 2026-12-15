@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
@@ -252,10 +251,21 @@ class _HomeScreenState extends State<HomeScreen> {
               const Text('CineFinder',
                   style: TextStyle(fontWeight: FontWeight.w900, fontSize: 21)),
             ]),
-            flexibleSpace: ClipRect(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-                child: Container(color: kBg.withValues(alpha: 0.5)),
+            // Fake glass: translucent fill, no BackdropFilter.
+            flexibleSpace: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    kBg.withValues(alpha: 0.92),
+                    kBg.withValues(alpha: 0.78),
+                  ],
+                ),
+                border: Border(
+                  bottom:
+                      BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+                ),
               ),
             ),
           ),
