@@ -1,0 +1,106 @@
+name: CineFinder Kids Release
+
+# CineFinder Kids gets its own GitHub Release, separate from the standard
+# CineFinder Android release. Run this after the standard release for a
+# version exists: it moves the Kids APK into a dedicated
+# kids-v<version>-android release and removes it from the standard one.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to split out, without the leading v (for example 1.4.16)"
+        required: true
+        default: "1.4.16"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cinefinder-kids-release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  publish-kids-release:
+    name: Publish CineFinder Kids in its own release
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Move the Kids APK into a separate release
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="${VERSION#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version must look like 1.4.16, got: $VERSION"
+            exit 1
+          fi
+
+          standard_tag="v${version}-android"
+          kids_tag="kids-v${version}-android"
+          kids_asset="CineFinder-Kids-v${version}-android.apk"
+          standard_url="https://github.com/${GH_REPO}/releases/tag/${standard_tag}"
+          kids_url="https://github.com/${GH_REPO}/releases/tag/${kids_tag}"
+
+          # The standard release for this version must exist first.
+          gh release view "$standard_tag" > /dev/null
+
+          if gh release view "$kids_tag" --json assets --jq '.assets[].name' 2> /dev/null | grep -Fxq "$kids_asset"; then
+            echo "Kids release $kids_tag already contains $kids_asset."
+          else
+            mkdir -p dist
+            gh release download "$standard_tag" --pattern "$kids_asset" --dir dist
+            test -s "dist/$kids_asset"
+
+            cat > kids-notes.md <<EOF
+          ## CineFinder Kids Android v${version}
+
+          CineFinder Kids is published in its own release, separate from the standard CineFinder Android release.
+
+          - Kid-focused home and family/kids discovery rows
+          - Parental PIN settings and restricted browsing
+          - Same core catalogue and player as CineFinder
+
+          ### Install
+
+          Download \`$kids_asset\` below and sideload it on your Android phone, tablet or TV. Allow installs from your browser or file manager if Android prompts you.
+
+          Looking for the standard edition instead? See [CineFinder Android v${version}]($standard_url).
+          EOF
+
+            if gh release view "$kids_tag" > /dev/null 2>&1; then
+              gh release upload "$kids_tag" "dist/$kids_asset" --clobber
+              gh release edit "$kids_tag" --title "CineFinder Kids Android v${version}" --notes-file kids-notes.md
+            else
+              target="$(gh api "repos/${GH_REPO}/commits/${standard_tag}" --jq .sha)"
+              gh release create "$kids_tag" "dist/$kids_asset" --target "$target" --title "CineFinder Kids Android v${version}" --notes-file kids-notes.md
+            fi
+          fi
+
+          # Only remove the Kids APK from the standard release once the
+          # separate Kids release is confirmed to contain it.
+          gh release view "$kids_tag" --json assets --jq '.assets[].name' | grep -Fxq "$kids_asset"
+
+          if gh release view "$standard_tag" --json assets --jq '.assets[].name' | grep -Fxq "$kids_asset"; then
+            gh release delete-asset "$standard_tag" "$kids_asset" --yes
+            echo "Removed $kids_asset from $standard_tag."
+          fi
+
+          # Point the standard release notes at the separate Kids release.
+          gh release view "$standard_tag" --json body --jq .body > standard-notes.md
+          grep -v -F "$kids_asset" standard-notes.md | grep -v -F "Kids edition:" > standard-notes-clean.md || true
+          if ! grep -Fq "$kids_url" standard-notes-clean.md; then
+            printf '\n> **CineFinder Kids** is released separately: %s\n' "$kids_url" >> standard-notes-clean.md
+          fi
+          gh release edit "$standard_tag" --notes-file standard-notes-clean.md
+
+          {
+            echo "## CineFinder Kids has its own release"
+            echo ""
+            echo "- Kids: $kids_url"
+            echo "- Standard: $standard_url"
+          } >> "$GITHUB_STEP_SUMMARY"
