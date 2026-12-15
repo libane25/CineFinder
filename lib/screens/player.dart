@@ -269,12 +269,20 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _onMedia3State() {
     if (!mounted || _engine != PlayerEngine.media3) return;
     final st = _media3.state.value;
-    setState(() {
-      _playing = st.playing;
-      _buffering = st.buffering;
-      _position = st.position;
-      if (st.duration > Duration.zero) _duration = st.duration;
-    });
+    final changed = st.playing != _playing ||
+        st.buffering != _buffering ||
+        (st.duration > Duration.zero && st.duration != _duration);
+    _playing = st.playing;
+    _buffering = st.buffering;
+    _position = st.position;
+    if (st.duration > Duration.zero) _duration = st.duration;
+    // Rebuilding the whole player tree 2-4x/sec (controls, sheets,
+    // platform-view overlay) stutters video on weak TV hardware.
+    // Only rebuild when something visible can change: controls up,
+    // play/buffer flip, or external subtitle cue timing.
+    if (changed || _showControls || _cues.isNotEmpty) {
+      setState(() {});
+    }
   }
 
   /// Create media_kit (libmpv) on first fallback/iOS use.
@@ -294,8 +302,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
     }));
     _subs.add(player.stream.position.listen((v) {
-      if (mounted && _engine == PlayerEngine.mediaKit) {
-        setState(() => _position = v);
+      if (!mounted || _engine != PlayerEngine.mediaKit) return;
+      final secondChanged = v.inSeconds != _position.inSeconds;
+      _position = v;
+      if (secondChanged && (_showControls || _cues.isNotEmpty)) {
+        setState(() {});
       }
     }));
     _subs.add(player.stream.duration.listen((v) async {

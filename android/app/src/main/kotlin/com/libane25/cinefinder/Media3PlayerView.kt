@@ -12,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -51,6 +52,14 @@ class Media3PlayerView(
     }
     private val player: ExoPlayer = ExoPlayer.Builder(context)
         .setHandleAudioBecomingNoisy(true)
+        // Deeper buffer for network streams on TV: default load
+        // control rebuffers on every throughput dip.
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15_000, 60_000, 2_500, 5_000)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
+        )
         .build()
     private val methodChannel =
         MethodChannel(messenger, "cinefinder/media3/$viewId")
@@ -69,7 +78,7 @@ class Media3PlayerView(
                 lastPositionMs = pos
                 sendState()
             }
-            handler.postDelayed(this, 250)
+            handler.postDelayed(this, 500)
         }
     }
 

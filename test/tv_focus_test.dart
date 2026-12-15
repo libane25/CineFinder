@@ -1,4 +1,5 @@
 import 'package:cinefinder/main.dart';
+import 'package:cinefinder/models.dart';
 import 'package:cinefinder/tv.dart';
 import 'package:cinefinder/widgets.dart';
 import 'package:flutter/material.dart';
@@ -90,5 +91,45 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 7)); // drain hero timer
+  });
+
+  testWidgets('TV poster row: Right/Left move exactly one card, ends stay',
+      (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.reset);
+    final focused = <String>[];
+    final items = [
+      for (var i = 0; i < 6; i++)
+        MetaItem(id: 'm$i', type: 'movie', name: 'Movie $i'),
+    ];
+    await tester.pumpWidget(MaterialApp(
+      theme: cineTheme(),
+      home: Scaffold(
+        body: SectionRow(
+          title: 'Row',
+          items: items,
+          autofocusFirst: true,
+          onTap: (_) {},
+          onFocusItem: (m) => focused.add(m.id),
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(focused.last, 'm0');
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump(const Duration(milliseconds: 120));
+    }
+    expect(focused.last, 'm3', reason: 'one card per Right press: $focused');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(focused.last, 'm2');
+    // Left at first card is not trapped by the row (shell returns to rail).
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(focused.last, 'm0');
   });
 }

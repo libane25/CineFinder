@@ -64,6 +64,7 @@ class _HomeScreenState extends State<HomeScreen> {
   // TV: hero follows D-pad focus via a notifier so moving focus only
   // rebuilds the hero, never the poster rows below (stutter source).
   final _focusedItem = ValueNotifier<MetaItem?>(null);
+  Timer? _heroFocusTimer;
   final _heroController = PageController();
   Timer? _heroTimer;
 
@@ -87,6 +88,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _heroTimer?.cancel();
+    _heroFocusTimer?.cancel();
     _heroController.dispose();
     _focusedItem.dispose();
     super.dispose();
@@ -238,7 +240,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final filters = ['All', 'Movies', 'Series', ..._genres];
     final tv = TvController.instance.isTv;
     final scroll = CustomScrollView(
-      cacheExtent: tv ? 900 : null,
+      cacheExtent: tv ? 320 : null,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
         if (!tv)
@@ -325,7 +327,7 @@ class _HomeScreenState extends State<HomeScreen> {
         height: 40,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
-          cacheExtent: 700,
+          cacheExtent: TvController.instance.isTv ? 360 : 700,
           padding: EdgeInsets.symmetric(
               horizontal: TvController.instance.isTv ? 24 : 18),
           itemCount: filters.length,
@@ -352,11 +354,20 @@ class _HomeScreenState extends State<HomeScreen> {
             title: section.title,
             items: section.items,
             onTap: _open,
+            autofocusFirst: section == _visibleSections.first &&
+                Store.instance.continueWatching.isEmpty,
             onFocusItem: (m) {
-              if (TvController.instance.isTv &&
-                  _focusedItem.value?.id != m.id) {
-                _focusedItem.value = m;
+              if (!TvController.instance.isTv ||
+                  _focusedItem.value?.id == m.id) {
+                return;
               }
+              // Debounce: swapping + decoding a full backdrop on every
+              // D-pad press is what made navigation feel like wading.
+              // Hero follows once focus settles for 200ms.
+              _heroFocusTimer?.cancel();
+              _heroFocusTimer = Timer(const Duration(milliseconds: 200), () {
+                if (mounted) _focusedItem.value = m;
+              });
             },
             onSeeAll: () => Navigator.push(
               context,
@@ -411,7 +422,7 @@ class _HomeScreenState extends State<HomeScreen> {
             height: TvController.instance.isTv ? 190 : 168,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              cacheExtent: 700,
+              cacheExtent: TvController.instance.isTv ? 360 : 700,
               padding: EdgeInsets.symmetric(
                   horizontal: TvController.instance.isTv ? 24 : 18),
               itemCount: entries.length,
@@ -523,8 +534,12 @@ class _HomeScreenState extends State<HomeScreen> {
               top: 0,
               bottom: 0,
               width: MediaQuery.of(context).size.width * 0.66,
-              child: PosterImage(
-                  url: item.backgroundLarge ?? item.posterLarge, radius: 0),
+              child: RepaintBoundary(
+                child: PosterImage(
+                    url: item.backgroundLarge ?? item.posterLarge,
+                    radius: 0,
+                    maxCacheWidth: 640),
+              ),
             ),
             Container(
               decoration: const BoxDecoration(

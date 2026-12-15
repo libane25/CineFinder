@@ -204,6 +204,8 @@ class TvFocusable extends StatefulWidget {
   /// on geometric traversal.
   final bool Function()? onArrowRight;
   final bool Function()? onArrowLeft;
+  final bool Function()? onArrowUp;
+  final bool Function()? onArrowDown;
   const TvFocusable({
     super.key,
     required this.child,
@@ -214,6 +216,8 @@ class TvFocusable extends StatefulWidget {
     this.focusNode,
     this.onArrowRight,
     this.onArrowLeft,
+    this.onArrowUp,
+    this.onArrowDown,
   });
 
   @override
@@ -236,10 +240,12 @@ class _TvFocusableState extends State<TvFocusable> {
           if (tv) {
             // Minimal scroll only: alignment 0.5 re-centered the whole
             // page on every D-pad press (vertical jump + stutter).
+            // Instant jump on TV: an animated scroll moves the target
+            // while the next D-pad press is already being traversed,
+            // so focus lands somewhere the user did not aim at.
             Scrollable.ensureVisible(context,
                 alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-                duration: const Duration(milliseconds: 160),
-                curve: Curves.easeOut);
+                duration: Duration.zero);
           }
         }
       },
@@ -251,6 +257,14 @@ class _TvFocusableState extends State<TvFocusable> {
           }
           if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
               (widget.onArrowLeft?.call() ?? false)) {
+            return KeyEventResult.handled;
+          }
+          if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
+              (widget.onArrowUp?.call() ?? false)) {
+            return KeyEventResult.handled;
+          }
+          if (event.logicalKey == LogicalKeyboardKey.arrowDown &&
+              (widget.onArrowDown?.call() ?? false)) {
             return KeyEventResult.handled;
           }
         }
@@ -270,11 +284,11 @@ class _TvFocusableState extends State<TvFocusable> {
         // not the whole row/page behind it.
         child: RepaintBoundary(
           child: AnimatedScale(
-            scale: tv && _focused ? 1.045 : 1.0,
-            duration: Duration(milliseconds: tv ? 110 : 180),
+            scale: tv && _focused ? 1.03 : 1.0,
+            duration: Duration(milliseconds: tv ? 0 : 180),
             curve: Curves.easeOut,
             child: AnimatedContainer(
-              duration: Duration(milliseconds: tv ? 110 : 180),
+              duration: Duration(milliseconds: tv ? 0 : 180),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(widget.radius),
                 border: Border.all(
@@ -298,8 +312,14 @@ class PosterImage extends StatelessWidget {
   final double? width;
   final double? height;
   final double radius;
+  final int? maxCacheWidth;
   const PosterImage(
-      {super.key, this.url, this.width, this.height, this.radius = 16});
+      {super.key,
+      this.url,
+      this.width,
+      this.height,
+      this.radius = 16,
+      this.maxCacheWidth});
 
   @override
   Widget build(BuildContext context) {
@@ -324,7 +344,7 @@ class PosterImage extends StatelessWidget {
     final dpr = MediaQuery.of(context).devicePixelRatio;
     final cacheW = width != null && width!.isFinite
         ? (width! * dpr).round().clamp(80, tv ? 640 : 1080)
-        : (tv ? 960 : 1280);
+        : (maxCacheWidth ?? (tv ? 640 : 1280));
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: CachedNetworkImage(
@@ -346,12 +366,20 @@ class PosterCard extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onFocus;
   final double width;
+  final FocusNode? focusNode;
+  final bool autofocus;
+  final bool Function()? onArrowRight;
+  final bool Function()? onArrowLeft;
   const PosterCard(
       {super.key,
       required this.item,
       required this.onTap,
       this.onFocus,
-      this.width = 128});
+      this.width = 128,
+      this.focusNode,
+      this.autofocus = false,
+      this.onArrowRight,
+      this.onArrowLeft});
 
   @override
   Widget build(BuildContext context) {
@@ -368,6 +396,10 @@ class PosterCard extends StatelessWidget {
         child: TvFocusable(
           onTap: onTap,
           onFocus: onFocus,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          onArrowRight: onArrowRight,
+          onArrowLeft: onArrowLeft,
           child: Padding(
             padding: const EdgeInsets.all(3),
             child: Column(
@@ -426,12 +458,16 @@ class PosterCard extends StatelessWidget {
   }
 }
 
-class SectionRow extends StatelessWidget {
+class SectionRow extends StatefulWidget {
   final String title;
   final List<MetaItem> items;
   final void Function(MetaItem) onTap;
   final void Function(MetaItem)? onFocusItem;
   final VoidCallback? onSeeAll;
+
+  /// TV: first card takes focus when entering content from the rail,
+  /// instead of traversal guessing (filters / See-all landing).
+  final bool autofocusFirst;
   const SectionRow({
     super.key,
     required this.title,
@@ -439,13 +475,43 @@ class SectionRow extends StatelessWidget {
     required this.onTap,
     this.onFocusItem,
     this.onSeeAll,
+    this.autofocusFirst = false,
   });
 
   @override
+  State<SectionRow> createState() => _SectionRowState();
+}
+
+class _SectionRowState extends State<SectionRow> {
+  // One node per card: Left/Right move exactly one card (or stay at
+  // the ends) instead of geometric traversal, which on a scrolling
+  // row regularly landed two cards away or in the row above.
+  List<FocusNode> _nodes = [];
+
+  @override
+  void dispose() {
+    for (final n in _nodes) {
+      n.dispose();
+    }
+    super.dispose();
+  }
+
+  List<FocusNode> _syncNodes() {
+    if (_nodes.length != widget.items.length) {
+      for (final n in _nodes) {
+        n.dispose();
+      }
+      _nodes = List.generate(widget.items.length, (_) => FocusNode());
+    }
+    return _nodes;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (items.isEmpty) return const SizedBox.shrink();
+    if (widget.items.isEmpty) return const SizedBox.shrink();
     final tv = TvController.instance.isTv;
     final cardWidth = tv ? 118.0 : 128.0;
+    final nodes = tv ? _syncNodes() : const <FocusNode>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -453,27 +519,47 @@ class SectionRow extends StatelessWidget {
           padding: EdgeInsets.fromLTRB(tv ? 24 : 18, tv ? 20 : 22, 8, 10),
           child: Row(children: [
             Expanded(
-              child: Text(title,
+              child: Text(widget.title,
                   style: TextStyle(
                       fontSize: tv ? 20 : 19, fontWeight: FontWeight.w800)),
             ),
-            if (onSeeAll != null)
-              TextButton(onPressed: onSeeAll, child: const Text('See all')),
+            if (widget.onSeeAll != null)
+              // Not a D-pad stop on TV: it sat between rows and stole
+              // Up/Down landings. OK on a poster is the TV path.
+              ExcludeFocus(
+                excluding: tv,
+                child: TextButton(
+                    onPressed: widget.onSeeAll, child: const Text('See all')),
+              ),
           ]),
         ),
         SizedBox(
           height: cardWidth * 1.5 + (tv ? 46 : 64),
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            cacheExtent: tv ? 700 : null,
+            cacheExtent: tv ? 360 : null,
             padding: EdgeInsets.symmetric(horizontal: tv ? 24 : 18),
-            itemCount: items.length,
+            itemCount: widget.items.length,
             separatorBuilder: (_, __) => SizedBox(width: tv ? 14 : 12),
             itemBuilder: (_, i) => PosterCard(
-                item: items[i],
+                item: widget.items[i],
                 width: cardWidth,
-                onTap: () => onTap(items[i]),
-                onFocus: () => onFocusItem?.call(items[i])),
+                focusNode: tv ? nodes[i] : null,
+                autofocus: tv && widget.autofocusFirst && i == 0,
+                onArrowRight: tv
+                    ? () {
+                        if (i + 1 < nodes.length) nodes[i + 1].requestFocus();
+                        return true;
+                      }
+                    : null,
+                onArrowLeft: tv && i > 0
+                    ? () {
+                        nodes[i - 1].requestFocus();
+                        return true;
+                      }
+                    : null,
+                onTap: () => widget.onTap(widget.items[i]),
+                onFocus: () => widget.onFocusItem?.call(widget.items[i])),
           ),
         ),
       ],

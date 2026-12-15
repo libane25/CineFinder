@@ -64,6 +64,11 @@ class _ShellState extends State<Shell> {
   final _railNodes = List.generate(6, (_) => FocusNode());
   final _pageScopes = List.generate(6, (_) => FocusScopeNode());
 
+  // Lazy pages: IndexedStack built all six screens at startup (home,
+  // search, live, downloads, library, providers each loading data and
+  // posters) — heavy on a 32-bit TV box. Only visited pages build.
+  final _visited = <int>{0};
+
   @override
   void dispose() {
     for (final n in _railNodes) {
@@ -154,6 +159,7 @@ class _ShellState extends State<Shell> {
             ProfileScreen(),
           ];
     if (_index >= pages.length) _index = 0;
+    _visited.add(_index);
     final stack = IndexedStack(
       index: _index,
       children: [
@@ -162,7 +168,11 @@ class _ShellState extends State<Shell> {
             node: _pageScopes[i],
             child: ExcludeFocus(
               excluding: i != _index,
-              child: TickerMode(enabled: i == _index, child: pages[i]),
+              child: TickerMode(
+                  enabled: i == _index,
+                  child: _visited.contains(i)
+                      ? pages[i]
+                      : const SizedBox.shrink()),
             ),
           ),
       ],
@@ -251,6 +261,15 @@ class _ShellState extends State<Shell> {
               radius: 18,
               onTap: _enterContent,
               onArrowRight: _enterContent,
+              // Deterministic rail: Up/Down move exactly one item.
+              onArrowDown: () {
+                if (i + 1 < _tabs.length) _railNodes[i + 1].requestFocus();
+                return true;
+              },
+              onArrowUp: () {
+                if (i > 0) _railNodes[i - 1].requestFocus();
+                return true;
+              },
               onFocus: () {
                 if (_index != i) setState(() => _index = i);
               },
