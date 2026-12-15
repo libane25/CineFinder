@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -9,6 +10,16 @@ import '../tv.dart';
 import '../widgets.dart';
 import 'detail.dart';
 import 'player.dart';
+
+/// Phone hero height: never more than 52% of the screen, and never
+/// taller than ~1.08x the card width (aspect cap), so S24 Ultra,
+/// Pixel 9 Pro and iPhone all get the same proportions instead of a
+/// fixed 460dp block eating smaller screens. 520 caps tablets.
+double heroCarouselHeight(Size size) {
+  final byScreen = size.height * 0.52;
+  final byAspect = math.max(0.0, size.width - 32) * 1.08;
+  return math.min(math.min(byScreen, byAspect), 520);
+}
 
 class _Section {
   final String title;
@@ -281,7 +292,9 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_loading) {
       return Column(children: [
         Container(
-          height: TvController.instance.isTv ? 300 : 430,
+          height: TvController.instance.isTv
+              ? 300
+              : heroCarouselHeight(MediaQuery.sizeOf(context)),
           margin: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: Colors.white.withValues(alpha: 0.06),
@@ -583,8 +596,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _heroCarousel() {
+    final size = MediaQuery.sizeOf(context);
+    final heroHeight = heroCarouselHeight(size);
+    final compact = heroHeight < 300;
+    final titleSize = compact ? 26.0 : (size.width < 380 ? 30.0 : 34.0);
     return SizedBox(
-      height: 460,
+      height: heroHeight,
       child: Stack(children: [
         PageView.builder(
           controller: _heroController,
@@ -616,22 +633,24 @@ class _HomeScreenState extends State<HomeScreen> {
                   Positioned(
                     left: 20,
                     right: 20,
-                    bottom: 20,
+                    bottom: compact ? 14 : 20,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (item.logo != null && item.logo!.isNotEmpty)
                           ConstrainedBox(
-                            constraints: const BoxConstraints(
-                                maxWidth: 260, maxHeight: 84),
+                            constraints: BoxConstraints(
+                                maxWidth: math.min(260, size.width * 0.65),
+                                maxHeight:
+                                    (heroHeight * 0.2).clamp(40.0, 84.0)),
                             child: Image.network(item.logo!,
                                 fit: BoxFit.contain,
                                 alignment: Alignment.centerLeft,
                                 errorBuilder: (_, __, ___) => Text(item.name,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        fontSize: 34,
+                                    style: TextStyle(
+                                        fontSize: titleSize,
                                         fontWeight: FontWeight.w900,
                                         height: 1.05))),
                           )
@@ -639,8 +658,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           Text(item.name,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 34,
+                              style: TextStyle(
+                                  fontSize: titleSize,
                                   fontWeight: FontWeight.w900,
                                   height: 1.05)),
                         const SizedBox(height: 6),
@@ -654,17 +673,21 @@ class _HomeScreenState extends State<HomeScreen> {
                                     fontWeight: FontWeight.w700)),
                             const SizedBox(width: 12),
                           ],
-                          Text(
-                            [
-                              if (item.yearLabel.isNotEmpty) item.yearLabel,
-                              item.type == 'series' ? 'Series' : 'Movie',
-                              ...item.genres.take(2),
-                            ].join(' · '),
-                            style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.8)),
+                          Flexible(
+                            child: Text(
+                              [
+                                if (item.yearLabel.isNotEmpty) item.yearLabel,
+                                item.type == 'series' ? 'Series' : 'Movie',
+                                ...item.genres.take(2),
+                              ].join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.8)),
+                            ),
                           ),
                         ]),
-                        const SizedBox(height: 14),
+                        SizedBox(height: compact ? 10 : 14),
                         Row(children: [
                           FilledButton.icon(
                             onPressed: () => _open(item),
