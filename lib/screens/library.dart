@@ -434,7 +434,7 @@ class LibraryScreen extends StatelessWidget {
                     const ListTile(
                       leading: SettingsIcon(Icons.info_rounded),
                       title: Text('CineFinder for Android'),
-                      subtitle: Text('Version 1.4.4 · Catalogue by Cinemeta · '
+                      subtitle: Text('Version 1.4.7 · Catalogue by Cinemeta · '
                           'Streams come from providers you add.'),
                     ),
                   ]),

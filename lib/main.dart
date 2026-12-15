@@ -116,6 +116,16 @@ class _ShellState extends State<Shell> {
     return KeyEventResult.ignored;
   }
 
+  // Phone: Nuvio-style floating pill, four tabs. Live TV, Downloads
+  // and Providers live under Profile (and Library) on phone.
+  static const _phoneTabs = [
+    (Icons.home_outlined, Icons.home, 'Home'),
+    (Icons.search_outlined, Icons.search, 'Search'),
+    (Icons.bookmark_border, Icons.bookmark, 'Library'),
+    (Icons.person_outline, Icons.person, 'Profile'),
+  ];
+
+  // TV rail keeps all six destinations.
   static const _tabs = [
     (Icons.home_outlined, Icons.home, 'Home'),
     (Icons.search_outlined, Icons.search, 'Search'),
@@ -127,14 +137,23 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      const HomeScreen(),
-      const SearchScreen(),
-      const LiveScreen(),
-      const DownloadsScreen(),
-      const LibraryScreen(),
-      const ProvidersScreen(),
-    ];
+    final isTv = TvController.instance.isTv;
+    final pages = isTv
+        ? const [
+            HomeScreen(),
+            SearchScreen(),
+            LiveScreen(),
+            DownloadsScreen(),
+            LibraryScreen(),
+            ProvidersScreen(),
+          ]
+        : const [
+            HomeScreen(),
+            SearchScreen(),
+            LibraryScreen(),
+            ProfileScreen(),
+          ];
+    if (_index >= pages.length) _index = 0;
     final stack = IndexedStack(
       index: _index,
       children: [
@@ -167,26 +186,30 @@ class _ShellState extends State<Shell> {
           extendBody: true,
           body: stack,
           bottomNavigationBar: SafeArea(
-            minimum: const EdgeInsets.fromLTRB(10, 0, 10, 12),
-            child: Glass(
-              radius: 999,
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-              child: Row(
-                children: [
-                  for (var i = 0; i < _tabs.length; i++)
-                    Expanded(
-                        child: _NavItem(
-                      icon: _index == i ? _tabs[i].$2 : _tabs[i].$1,
-                      label: _tabs[i].$3,
-                      selected: _index == i,
-                      badge: i == 3
-                          ? DownloadManager.instance.active
-                              .where((t) => t.status.name == 'downloading')
-                              .length
-                          : 0,
-                      onTap: () => setState(() => _index = i),
-                    )),
-                ],
+            minimum: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+            child: Center(
+              heightFactor: 1,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 380),
+                child: Glass(
+                  radius: 999,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < _phoneTabs.length; i++)
+                        Expanded(
+                            child: _NavItem(
+                          icon:
+                              _index == i ? _phoneTabs[i].$2 : _phoneTabs[i].$1,
+                          label: _phoneTabs[i].$3,
+                          selected: _index == i,
+                          badge: 0,
+                          onTap: () => setState(() => _index = i),
+                        )),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -298,7 +321,7 @@ class _NavItem extends StatelessWidget {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 240),
             curve: Curves.easeOut,
-            padding: EdgeInsets.symmetric(horizontal: 2, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
             decoration: BoxDecoration(
               color: selected
                   ? kAccent.withValues(alpha: 0.85)
@@ -311,7 +334,7 @@ class _NavItem extends StatelessWidget {
                 label: Text('$liveBadge'),
                 backgroundColor: const Color(0xFF16A34A),
                 child: Icon(icon,
-                    size: 21,
+                    size: 23,
                     color: selected
                         ? Colors.white
                         : Colors.white.withValues(alpha: 0.65)),
@@ -323,7 +346,7 @@ class _NavItem extends StatelessWidget {
                   label,
                   maxLines: 1,
                   style: TextStyle(
-                    fontSize: 9.5,
+                    fontSize: 11,
                     fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
                     color: selected
                         ? Colors.white
@@ -335,6 +358,78 @@ class _NavItem extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+
+/// Phone Profile tab: account-style header plus the destinations
+/// that moved out of the four-tab pill (Live TV, Downloads,
+/// Providers). Settings themselves live in Library.
+class ProfileScreen extends StatelessWidget {
+  const ProfileScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget tile(IconData icon, String title, String subtitle, Widget page) {
+      return Card(
+        child: ListTile(
+          leading: SettingsIcon(icon),
+          title: Text(title),
+          subtitle: Text(subtitle),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(
+              context, MaterialPageRoute(builder: (_) => page)),
+        ),
+      );
+    }
+
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: glassAppBar(context, 'Profile'),
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(
+            18, MediaQuery.of(context).padding.top + 96, 18, 130),
+        children: [
+          Row(children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient:
+                    const LinearGradient(colors: [Color(0xFF1E1B4B), kAccent]),
+              ),
+              child: const Icon(Icons.person, size: 34),
+            ),
+            const SizedBox(width: 16),
+            const Expanded(
+                child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('CineFinder',
+                    style:
+                        TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                SizedBox(height: 2),
+                Text('Your movies, series and downloads',
+                    style: TextStyle(color: Colors.white60)),
+              ],
+            )),
+          ]),
+          const SizedBox(height: 28),
+          tile(Icons.download_outlined, 'Downloads',
+              'Saved movies and episodes', const DownloadsScreen()),
+          const SizedBox(height: 10),
+          tile(Icons.live_tv_outlined, 'Live TV', 'Your M3U channels',
+              const LiveScreen()),
+          const SizedBox(height: 10),
+          tile(Icons.extension_outlined, 'Providers',
+              'Stream and subtitle add-ons', const ProvidersScreen()),
+          const SizedBox(height: 10),
+          tile(Icons.settings_outlined, 'Settings',
+              'Playback, languages and backup', const LibraryScreen()),
+        ],
+      ),
     );
   }
 }

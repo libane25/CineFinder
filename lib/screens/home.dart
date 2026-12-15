@@ -610,11 +610,29 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(item.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontSize: 30, fontWeight: FontWeight.w900)),
+                        if (item.logo != null && item.logo!.isNotEmpty)
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(
+                                maxWidth: 260, maxHeight: 84),
+                            child: Image.network(item.logo!,
+                                fit: BoxFit.contain,
+                                alignment: Alignment.centerLeft,
+                                errorBuilder: (_, __, ___) => Text(item.name,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontSize: 34,
+                                        fontWeight: FontWeight.w900,
+                                        height: 1.05))),
+                          )
+                        else
+                          Text(item.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 34,
+                                  fontWeight: FontWeight.w900,
+                                  height: 1.05)),
                         const SizedBox(height: 6),
                         Row(children: [
                           if (item.rating != null) ...[
