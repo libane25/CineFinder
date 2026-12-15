@@ -85,8 +85,12 @@ ThemeData cineTheme() {
         ? Colors.white.withValues(alpha: 0.28)
         : kAccent.withValues(alpha: 0.35),
     // Material buttons/chips get an unmistakable white focus ring.
-    textButtonTheme: TextButtonThemeData(style: _tvFocusStyle()),
-    iconButtonTheme: IconButtonThemeData(style: _tvFocusStyle()),
+    textButtonTheme: TvController.instance.isTv
+        ? TextButtonThemeData(style: _tvFocusStyle())
+        : null,
+    iconButtonTheme: TvController.instance.isTv
+        ? IconButtonThemeData(style: _tvFocusStyle())
+        : null,
     splashFactory: TvController.instance.isTv ? NoSplash.splashFactory : null,
     listTileTheme: ListTileThemeData(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),

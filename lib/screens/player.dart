@@ -59,7 +59,7 @@ class AspectRatioSheet extends StatelessWidget {
             for (final mode in kAspectModes)
               ListTile(
                 autofocus: TvController.instance.isTv && mode == selected,
-                selected: mode == selected,
+                selected: TvController.instance.isTv && mode == selected,
                 dense: true,
                 visualDensity: VisualDensity.compact,
                 minTileHeight: 44,
@@ -910,7 +910,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                           fontWeight: FontWeight.w800, fontSize: 18))),
               ListTile(
                 autofocus: TvController.instance.isTv && _cues.isEmpty,
-                selected: _cues.isEmpty,
+                selected: TvController.instance.isTv && _cues.isEmpty,
                 leading: const SettingsIcon(Icons.subtitles_off_rounded),
                 title: const Text('Off'),
                 trailing: _cues.isEmpty ? const Icon(Icons.check) : null,
@@ -1073,7 +1073,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                 ListTile(
                   autofocus: TvController.instance.isTv &&
                       track.id == _selectedAudioId,
-                  selected: track.id == _selectedAudioId,
+                  selected: TvController.instance.isTv &&
+                      track.id == _selectedAudioId,
                   leading: const SettingsIcon(Icons.audiotrack_rounded),
                   title: Text(_audioTrackTitle(track)),
                   subtitle: _audioTrackSubtitle(track) == null
@@ -1152,7 +1153,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   // Land on the current quality, visibly selected,
                   // instead of focus starting nowhere/first row.
                   autofocus: TvController.instance.isTv && s.url == _url,
-                  selected: s.url == _url,
+                  selected: TvController.instance.isTv && s.url == _url,
                   leading: const SettingsIcon(Icons.high_quality_rounded),
                   title: Text(s.qualityLabel),
                   subtitle: Text(s.headline),

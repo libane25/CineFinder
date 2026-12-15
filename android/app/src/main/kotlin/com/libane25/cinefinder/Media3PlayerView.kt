@@ -1,6 +1,8 @@
 package com.libane25.cinefinder
 
+import android.app.UiModeManager
 import android.content.Context
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -51,25 +53,36 @@ class Media3PlayerView(
         setKeepContentOnPlayerReset(true)
         setShutterBackgroundColor(android.graphics.Color.BLACK)
     }
+    // TV-only tuning; phone keeps the previous player config exactly.
+    private val isTv: Boolean =
+        (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)
+            ?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
     private val player: ExoPlayer = ExoPlayer.Builder(
         context,
         DefaultRenderersFactory(context)
             // Hardware decoder fallback instead of failing/stuttering
             // when the first decoder cannot handle a 4K profile.
-            .setEnableDecoderFallback(true)
+            .setEnableDecoderFallback(isTv)
             .setExtensionRendererMode(
                 DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
             )
     )
         .setHandleAudioBecomingNoisy(true)
-        // Buffer by bytes, not just time: 60s of 4K is hundreds of MB
-        // on the 32-bit TV and GC-thrashes. 48MB cap keeps a healthy
-        // cushion without memory pressure; start after 2.5s.
         .setLoadControl(
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(15_000, 60_000, 2_500, 5_000)
-                .setTargetBufferBytes(48 * 1024 * 1024)
-                .setPrioritizeTimeOverSizeThresholds(false)
+                .apply {
+                    if (isTv) {
+                        // Buffer by bytes, not just time: 60s of 4K is
+                        // hundreds of MB on the 32-bit TV and
+                        // GC-thrashes. 48MB cap keeps a cushion
+                        // without memory pressure.
+                        setTargetBufferBytes(48 * 1024 * 1024)
+                        setPrioritizeTimeOverSizeThresholds(false)
+                    } else {
+                        setPrioritizeTimeOverSizeThresholds(true)
+                    }
+                }
                 .build()
         )
         .build()

@@ -653,7 +653,7 @@ class _DetailScreenState extends State<DetailScreen> {
           const SizedBox(height: 12),
           if (_streamsByProvider.length > 1) ...[
             SizedBox(
-              height: 44,
+              height: _tv ? 44 : 40,
               child: ListView(scrollDirection: Axis.horizontal, children: [
                 _tvStop(
                   node: _tv ? _providerChipNodes[0] : _playNode,
@@ -694,7 +694,7 @@ class _DetailScreenState extends State<DetailScreen> {
           ],
           if (qualities.length > 1) ...[
             SizedBox(
-              height: 44,
+              height: _tv ? 44 : 40,
               child: ListView(scrollDirection: Axis.horizontal, children: [
                 _tvStop(
                   node: _tv ? _qualityChipNodes[0] : _playNode,
