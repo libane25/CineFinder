@@ -13,6 +13,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -50,14 +51,25 @@ class Media3PlayerView(
         setKeepContentOnPlayerReset(true)
         setShutterBackgroundColor(android.graphics.Color.BLACK)
     }
-    private val player: ExoPlayer = ExoPlayer.Builder(context)
+    private val player: ExoPlayer = ExoPlayer.Builder(
+        context,
+        DefaultRenderersFactory(context)
+            // Hardware decoder fallback instead of failing/stuttering
+            // when the first decoder cannot handle a 4K profile.
+            .setEnableDecoderFallback(true)
+            .setExtensionRendererMode(
+                DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+            )
+    )
         .setHandleAudioBecomingNoisy(true)
-        // Deeper buffer for network streams on TV: default load
-        // control rebuffers on every throughput dip.
+        // Buffer by bytes, not just time: 60s of 4K is hundreds of MB
+        // on the 32-bit TV and GC-thrashes. 48MB cap keeps a healthy
+        // cushion without memory pressure; start after 2.5s.
         .setLoadControl(
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(15_000, 60_000, 2_500, 5_000)
-                .setPrioritizeTimeOverSizeThresholds(true)
+                .setTargetBufferBytes(48 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
         )
         .build()
@@ -228,6 +240,15 @@ class Media3PlayerView(
                 val startMs = (args?.get("startMs") as? Number)?.toLong() ?: 0L
                 val audioLang = args?.get("audioLanguage")?.toString()
                 val subLang = args?.get("subtitleLanguage")?.toString()
+                val maxVideoHeight =
+                    (args?.get("maxVideoHeight") as? Number)?.toInt() ?: 0
+                if (maxVideoHeight > 0) {
+                    // TV adaptive cap (HLS/DASH renditions). Single
+                    // 4K track still plays: Media3 exceeds video
+                    // constraints when no other selection exists.
+                    builder.setMaxVideoSize(1920, maxVideoHeight)
+                    builder.setMaxVideoBitrate(20_000_000)
+                }
                 val builder = player.trackSelectionParameters.buildUpon()
                 if (!audioLang.isNullOrBlank()) {
                     builder.setPreferredAudioLanguage(audioLang)

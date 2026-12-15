@@ -123,6 +123,13 @@ String qualityHeightLabel(int h) => h == 2160
         ? '2K'
         : '${h}p';
 
+/// TV auto-play cap: 4K streams lag badly on the 32-bit Google TV
+/// Streamer (decode + huge bitrate), so Play/autoplay pick at most
+/// 1080p there even if the setting says 4K. Manual source/quality
+/// picks are untouched — the user can still choose 4K explicitly.
+int effectivePreferredQuality(int preferred, {required bool isTv}) =>
+    isTv && preferred > 1080 ? 1080 : preferred;
+
 int parsePreferredQuality(dynamic v, {int fallback = 1080}) {
   final n = v is num ? v.toInt() : int.tryParse(v?.toString() ?? '');
   return kQualityOptions.contains(n) ? n! : fallback;
@@ -240,8 +247,17 @@ bool needsMediaKitFallback(String url) {
   return _mediaKitExtensions.any(path.endsWith);
 }
 
-PlayerEngine playerEngineFor(String url, {required bool isAndroid}) {
+PlayerEngine playerEngineFor(String url,
+    {required bool isAndroid, bool isTv = false}) {
   if (!isAndroid) return PlayerEngine.mediaKit;
+  // TV: MKV goes to Media3 first — ExoPlayer's Matroska extractor +
+  // hardware HEVC decode is smooth where libmpv software-decoded 4K
+  // MKV lagged like hell. Unsupported audio/container still falls
+  // back to media_kit on Media3 error, same position.
+  if (isTv) {
+    final path = url.split('?').first.split('#').first.toLowerCase();
+    if (path.endsWith('.mkv')) return PlayerEngine.media3;
+  }
   return needsMediaKitFallback(url)
       ? PlayerEngine.mediaKit
       : PlayerEngine.media3;
@@ -256,7 +272,6 @@ const kAspectModes = ['Fit', 'Fill', 'Stretch', '16:9', '4:3'];
 List<String> playerOrientationNames({required bool portrait}) => portrait
     ? const ['portraitUp', 'portraitDown']
     : const ['landscapeLeft', 'landscapeRight'];
-
 
 /// Audio track quality score: more channels and higher bitrate win,
 /// lossless/Atmos codecs outrank lossy ones. Label hints ("7.1",
@@ -315,14 +330,15 @@ int audioTrackQualityScore({
 /// there are no real tracks.
 int? pickBestAudioTrackIndex(
   List<
-      ({
-        String id,
-        String? language,
-        String? title,
-        String? codec,
-        int? channels,
-        int? bitrate
-      })> tracks,
+          ({
+            String id,
+            String? language,
+            String? title,
+            String? codec,
+            int? channels,
+            int? bitrate
+          })>
+      tracks,
   String pref,
 ) {
   final real = [

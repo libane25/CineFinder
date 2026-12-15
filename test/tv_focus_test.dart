@@ -1,4 +1,5 @@
 import 'package:cinefinder/main.dart';
+import 'package:cinefinder/screens/detail.dart';
 import 'package:cinefinder/models.dart';
 import 'package:cinefinder/tv.dart';
 import 'package:cinefinder/widgets.dart';
@@ -131,5 +132,49 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.pump(const Duration(milliseconds: 120));
     expect(focused.last, 'm0');
+  });
+
+  testWidgets('TV detail: D-pad lands Play->Sources->IMDb->MyList->Play',
+      (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: cineTheme(),
+      home: const DetailScreen(
+          item: MetaItem(id: 'tt1', type: 'movie', name: 'Test Film')),
+    ));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    Offset focusedCenter() {
+      final box =
+          FocusManager.instance.primaryFocus?.context?.findRenderObject();
+      expect(box, isA<RenderBox>());
+      final b = box as RenderBox;
+      return b.localToGlobal(b.size.center(Offset.zero));
+    }
+
+    bool near(String label) {
+      final c = tester.getCenter(find.textContaining(label).first);
+      return (focusedCenter() - c).distance < 90;
+    }
+
+    expect(near('Play'), isTrue, reason: 'autofocus Play');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(near('Sources'), isTrue, reason: 'Right -> Sources');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(near('IMDb'), isTrue, reason: 'Down -> IMDb');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(near('My List'), isTrue, reason: 'Left -> My List');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(near('Play'), isTrue, reason: 'Up -> Play');
+    // Up/Left at Play stay put instead of jumping to backdrop/chips.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(near('Play'), isTrue, reason: 'Up at Play stays');
   });
 }

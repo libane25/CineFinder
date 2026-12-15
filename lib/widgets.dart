@@ -10,6 +10,23 @@ const kAccent2 = Color(0xFF6366F1);
 const kBg = Color(0xFF07070F);
 const kSurface = Color(0xFF12121E);
 
+ButtonStyle _tvFocusStyle() => ButtonStyle(
+      overlayColor: WidgetStateProperty.resolveWith((s) =>
+          s.contains(WidgetState.focused)
+              ? Colors.white.withValues(alpha: 0.30)
+              : null),
+      backgroundColor: WidgetStateProperty.resolveWith((s) =>
+          s.contains(WidgetState.focused)
+              ? Colors.white.withValues(alpha: 0.22)
+              : null),
+      side: WidgetStateProperty.resolveWith((s) =>
+          s.contains(WidgetState.focused)
+              ? const BorderSide(color: Colors.white, width: 2.5)
+              : null),
+      shape: WidgetStateProperty.all(
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
+    );
+
 ThemeData cineTheme() {
   final scheme = ColorScheme.fromSeed(
     seedColor: kAccent,
@@ -62,12 +79,20 @@ ThemeData cineTheme() {
     ),
     // TV: D-pad focus must be unmistakable on every Material control
     // (buttons, chips, ListTiles, switches, segmented buttons).
-    focusColor:
-        kAccent.withValues(alpha: TvController.instance.isTv ? 0.55 : 0.35),
+    // White, not accent-blue: the blue focus wash/lines around
+    // posters and buttons read as a glitch on TV.
+    focusColor: TvController.instance.isTv
+        ? Colors.white.withValues(alpha: 0.28)
+        : kAccent.withValues(alpha: 0.35),
+    // Material buttons/chips get an unmistakable white focus ring.
+    textButtonTheme: TextButtonThemeData(style: _tvFocusStyle()),
+    iconButtonTheme: IconButtonThemeData(style: _tvFocusStyle()),
     splashFactory: TvController.instance.isTv ? NoSplash.splashFactory : null,
     listTileTheme: ListTileThemeData(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      selectedTileColor: kAccent.withValues(alpha: 0.25),
+      selectedTileColor: TvController.instance.isTv
+          ? Colors.white.withValues(alpha: 0.14)
+          : kAccent.withValues(alpha: 0.25),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
@@ -284,19 +309,20 @@ class _TvFocusableState extends State<TvFocusable> {
         // not the whole row/page behind it.
         child: RepaintBoundary(
           child: AnimatedScale(
-            scale: tv && _focused ? 1.03 : 1.0,
+            scale: tv && _focused ? 1.05 : 1.0,
             duration: Duration(milliseconds: tv ? 0 : 180),
             curve: Curves.easeOut,
             child: AnimatedContainer(
               duration: Duration(milliseconds: tv ? 0 : 180),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(widget.radius),
-                border: Border.all(
-                  color: tv && _focused ? kAccent : Colors.transparent,
-                  width: 3,
-                ),
-                // No blurred glow shadow on TV: it forces an offscreen
-                // pass per focused card while navigating.
+                // No border line (the old accent border showed as blue
+                // lines around posters). Focus = scale + soft white
+                // halo fill behind the card, Stremio-style, still
+                // zero blur/offscreen cost.
+                color: tv && _focused
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : Colors.transparent,
               ),
               child: widget.child,
             ),

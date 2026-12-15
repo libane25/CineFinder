@@ -126,10 +126,12 @@ class Media3Controller {
     Duration startAt = Duration.zero,
     String? audioLanguage,
     String? subtitleLanguage,
+    int? maxVideoHeight,
   }) =>
       _call('open', {
         'url': url,
         'startMs': startAt.inMilliseconds,
+        'maxVideoHeight': maxVideoHeight,
         'audioLanguage': audioLanguage,
         'subtitleLanguage': subtitleLanguage,
       });

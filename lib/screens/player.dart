@@ -58,6 +58,8 @@ class AspectRatioSheet extends StatelessWidget {
             ),
             for (final mode in kAspectModes)
               ListTile(
+                autofocus: TvController.instance.isTv && mode == selected,
+                selected: mode == selected,
                 dense: true,
                 visualDensity: VisualDensity.compact,
                 minTileHeight: 44,
@@ -126,7 +128,17 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   bool _showControls = true;
   bool _tvMenuMode = false; // TV: Up focuses top-bar buttons (quality/subs)
-  final _tvTopBarNode = FocusNode();
+  // One node per top-bar stop (back first), Left/Right move exactly
+  // one stop in menu mode instead of geometric traversal landing
+  // on seek buttons/slider or nowhere visible.
+  final List<FocusNode> _tvMenuNodes = [];
+  FocusNode _menuNode(int i) {
+    while (_tvMenuNodes.length <= i) {
+      _tvMenuNodes.add(FocusNode());
+    }
+    return _tvMenuNodes[i];
+  }
+
   bool _playing = false;
   bool _buffering = true;
   Duration _position = Duration.zero;
@@ -290,7 +302,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_player != null) return;
     final player = Player();
     _player = player;
-    _controller = VideoController(player);
+    _controller = VideoController(player,
+        configuration: VideoControllerConfiguration(
+          // auto-safe refuses some 4K HEVC on TV -> software decode
+          // lag. mediacodec-copy forces hardware decode when mpv is
+          // the fallback engine.
+          hwdec: TvController.instance.isTv ? 'mediacodec-copy' : null,
+        ));
     _subs.add(player.stream.playing.listen((v) {
       if (mounted && _engine == PlayerEngine.mediaKit) {
         setState(() => _playing = v);
@@ -347,7 +365,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _openCurrent({Duration startAt = Duration.zero}) {
     _engine = _forceMediaKit
         ? PlayerEngine.mediaKit
-        : playerEngineFor(_url, isAndroid: Platform.isAndroid);
+        : playerEngineFor(_url,
+            isAndroid: Platform.isAndroid, isTv: TvController.instance.isTv);
     _audioTracks = const [];
     _subtitleTracks = const [];
     _selectedAudioId = null;
@@ -361,6 +380,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       _media3.open(
         _url,
         startAt: startAt,
+        // Adaptive (HLS/DASH) cap on TV; single-track 4K still plays
+        // (Media3 exceeds constraints when nothing else exists).
+        maxVideoHeight: TvController.instance.isTv ? 1080 : null,
         audioLanguage: store.audioLanguage,
         subtitleLanguage: store.subtitleLanguage == kNoLanguage
             ? null
@@ -633,7 +655,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         results.expand((s) => s).toList(),
         providerName: _providerName,
         quality: _streamQuality,
-        preferredHeight: Store.instance.preferredQuality,
+        preferredHeight: effectivePreferredQuality(
+            Store.instance.preferredQuality,
+            isTv: TvController.instance.isTv),
       );
       final subProviders =
           Store.instance.providers.where((p) => p.hasSubtitles).toList();
@@ -728,7 +752,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     WidgetsBinding.instance.removeObserver(this);
     _resetBrightness();
     HardwareKeyboard.instance.removeHandler(_onTvHardwareKey);
-    _tvTopBarNode.dispose();
+    for (final n in _tvMenuNodes) {
+      n.dispose();
+    }
     _save();
     _hideTimer?.cancel();
     _indicatorTimer?.cancel();
@@ -883,6 +909,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                       style: TextStyle(
                           fontWeight: FontWeight.w800, fontSize: 18))),
               ListTile(
+                autofocus: TvController.instance.isTv && _cues.isEmpty,
+                selected: _cues.isEmpty,
                 leading: const SettingsIcon(Icons.subtitles_off_rounded),
                 title: const Text('Off'),
                 trailing: _cues.isEmpty ? const Icon(Icons.check) : null,
@@ -1043,6 +1071,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                           fontWeight: FontWeight.w800, fontSize: 18))),
               for (final track in _audioTracks)
                 ListTile(
+                  autofocus: TvController.instance.isTv &&
+                      track.id == _selectedAudioId,
+                  selected: track.id == _selectedAudioId,
                   leading: const SettingsIcon(Icons.audiotrack_rounded),
                   title: Text(_audioTrackTitle(track)),
                   subtitle: _audioTrackSubtitle(track) == null
@@ -1118,6 +1149,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                           fontWeight: FontWeight.w800, fontSize: 18))),
               for (final s in options)
                 ListTile(
+                  // Land on the current quality, visibly selected,
+                  // instead of focus starting nowhere/first row.
+                  autofocus: TvController.instance.isTv && s.url == _url,
+                  selected: s.url == _url,
                   leading: const SettingsIcon(Icons.high_quality_rounded),
                   title: Text(s.qualityLabel),
                   subtitle: Text(s.headline),
@@ -1176,62 +1211,73 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   /// Top-bar controls: quality, aspect, speed, subtitles, rotation
   /// (vertical/horizontal toggle) and PiP.
-  List<Widget> _playerTopControls() => [
-        if (_qualityOptions.length > 1)
-          TextButton(
-            onPressed: _qualityMenu,
-            child: Text(_streamQuality ?? _qualityOptions.first.qualityLabel,
-                style: const TextStyle(
-                    color: Colors.white, fontWeight: FontWeight.w800)),
-          ),
+  List<Widget> _playerTopControls() {
+    var i = 1; // node 0 is the back button
+    FocusNode next() => _menuNode(i++);
+    return [
+      if (_qualityOptions.length > 1)
         TextButton(
-          onPressed: _aspectMenu,
-          child: Text(_aspect, style: const TextStyle(color: Colors.white)),
+          focusNode: next(),
+          onPressed: _qualityMenu,
+          child: Text(_streamQuality ?? _qualityOptions.first.qualityLabel,
+              style: const TextStyle(
+                  color: Colors.white, fontWeight: FontWeight.w800)),
         ),
-        TextButton(
-          onPressed: () {
-            final i = (_rates.indexOf(_rate) + 1) % _rates.length;
-            setState(() => _rate = _rates[i]);
-            if (_engine == PlayerEngine.media3) {
-              _media3.setRate(_rate);
-            } else {
-              _player?.setRate(_rate);
-            }
-            _showIndicator('Speed $_rate×');
-          },
-          child: Text('$_rate×', style: const TextStyle(color: Colors.white)),
-        ),
-        if (_audioTracks.length > 1)
-          IconButton(
-            icon: const Icon(Icons.audiotrack_outlined),
-            tooltip: 'Audio',
-            onPressed: _audioMenu,
-          ),
+      TextButton(
+        focusNode: next(),
+        onPressed: _aspectMenu,
+        child: Text(_aspect, style: const TextStyle(color: Colors.white)),
+      ),
+      TextButton(
+        focusNode: next(),
+        onPressed: () {
+          final i = (_rates.indexOf(_rate) + 1) % _rates.length;
+          setState(() => _rate = _rates[i]);
+          if (_engine == PlayerEngine.media3) {
+            _media3.setRate(_rate);
+          } else {
+            _player?.setRate(_rate);
+          }
+          _showIndicator('Speed $_rate×');
+        },
+        child: Text('$_rate×', style: const TextStyle(color: Colors.white)),
+      ),
+      if (_audioTracks.length > 1)
         IconButton(
-          icon: const Icon(Icons.subtitles_outlined),
-          tooltip: 'Subtitles',
-          onPressed: _subtitleMenu,
+          focusNode: next(),
+          icon: const Icon(Icons.audiotrack_outlined),
+          tooltip: 'Audio',
+          onPressed: _audioMenu,
         ),
-        if (!TvController.instance.isTv)
-          IconButton(
-            icon: Icon(_portrait
-                ? Icons.stay_current_landscape_outlined
-                : Icons.stay_current_portrait_outlined),
-            tooltip: _portrait ? 'Horizontal' : 'Vertical',
-            onPressed: _toggleOrientation,
-          ),
+      IconButton(
+        focusNode: next(),
+        icon: const Icon(Icons.subtitles_outlined),
+        tooltip: 'Subtitles',
+        onPressed: _subtitleMenu,
+      ),
+      if (!TvController.instance.isTv)
         IconButton(
-          icon: const Icon(Icons.picture_in_picture_alt_outlined),
-          tooltip: 'Picture-in-picture',
-          onPressed: () async {
-            try {
-              await _channel.invokeMethod('enterPip');
-            } catch (_) {
-              _showIndicator('Picture-in-picture unavailable');
-            }
-          },
+          focusNode: next(),
+          icon: Icon(_portrait
+              ? Icons.stay_current_landscape_outlined
+              : Icons.stay_current_portrait_outlined),
+          tooltip: _portrait ? 'Horizontal' : 'Vertical',
+          onPressed: _toggleOrientation,
         ),
-      ];
+      IconButton(
+        focusNode: next(),
+        icon: const Icon(Icons.picture_in_picture_alt_outlined),
+        tooltip: 'Picture-in-picture',
+        onPressed: () async {
+          try {
+            await _channel.invokeMethod('enterPip');
+          } catch (_) {
+            _showIndicator('Picture-in-picture unavailable');
+          }
+        },
+      ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1439,7 +1485,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       // or gets cut off; wide screens keep one row.
                       LayoutBuilder(builder: (ctx, constraints) {
                         final back = IconButton(
-                          focusNode: _tvTopBarNode,
+                          focusNode: _menuNode(0),
                           icon: const Icon(Icons.arrow_back),
                           onPressed: () => Navigator.pop(context),
                         );
@@ -1498,6 +1544,19 @@ class _PlayerScreenState extends State<PlayerScreen>
                         ],
                       ),
                       const Spacer(),
+                      if (TvController.instance.isTv)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Text(
+                            _tvMenuMode
+                                ? '◀ ▶ choose · OK select · ▼ back'
+                                : 'OK play/pause · ◀ ▶ seek · ▲ menu',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                fontSize: 12.5,
+                                color: Colors.white.withValues(alpha: 0.75)),
+                          ),
+                        ),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                         child: Row(children: [
@@ -1561,11 +1620,23 @@ class _PlayerScreenState extends State<PlayerScreen>
       final k = event.logicalKey;
       if (k == LogicalKeyboardKey.goBack ||
           k == LogicalKeyboardKey.browserBack ||
-          k == LogicalKeyboardKey.escape) {
+          k == LogicalKeyboardKey.escape ||
+          k == LogicalKeyboardKey.arrowDown) {
         setState(() => _tvMenuMode = false);
         return true;
       }
-      return false; // D-pad drives top-bar buttons normally
+      if (k == LogicalKeyboardKey.arrowLeft ||
+          k == LogicalKeyboardKey.arrowRight) {
+        final attached = _tvMenuNodes.where((n) => n.context != null).toList();
+        final cur = attached.indexWhere((n) => n.hasFocus);
+        final delta = k == LogicalKeyboardKey.arrowRight ? 1 : -1;
+        final target =
+            cur < 0 ? 0 : (cur + delta).clamp(0, attached.length - 1);
+        if (attached.isNotEmpty) attached[target].requestFocus();
+        return true;
+      }
+      if (k == LogicalKeyboardKey.arrowUp) return true; // stay in menu
+      return false; // OK/Enter activates the focused button
     }
     final key = event.logicalKey;
     final repeat = event is KeyRepeatEvent;
@@ -1607,7 +1678,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       });
       _hideTimer?.cancel();
       WidgetsBinding.instance
-          .addPostFrameCallback((_) => _tvTopBarNode.requestFocus());
+          .addPostFrameCallback((_) => _menuNode(0).requestFocus());
       return true;
     }
     if (key == LogicalKeyboardKey.arrowDown) {

@@ -154,17 +154,23 @@ void main() {
     expect(qualityHeightLabel(1440), '2K');
   });
   test('best audio: language first, then channels/bitrate/codec', () {
-    ({String id, String? language, String? title, String? codec, int? channels, int? bitrate})
-        t(String id, String lang,
-                {String? title, String? codec, int? ch, int? br}) =>
-            (
-              id: id,
-              language: lang,
-              title: title,
-              codec: codec,
-              channels: ch,
-              bitrate: br
-            );
+    ({
+      String id,
+      String? language,
+      String? title,
+      String? codec,
+      int? channels,
+      int? bitrate
+    }) t(String id, String lang,
+            {String? title, String? codec, int? ch, int? br}) =>
+        (
+          id: id,
+          language: lang,
+          title: title,
+          codec: codec,
+          channels: ch,
+          bitrate: br
+        );
     // English 5.1 beats English stereo and Swedish 7.1.
     expect(
         pickBestAudioTrackIndex([
@@ -243,5 +249,18 @@ void hybridRoutingTests() {
     expect(playerEngineFor('https://x/movie.mp4', isAndroid: false),
         PlayerEngine.mediaKit);
     expect(needsMediaKitFallback('https://x/a.webm'), isFalse);
+  });
+
+  test('TV: auto quality capped 1080p, MKV hardware via Media3', () {
+    expect(effectivePreferredQuality(2160, isTv: true), 1080);
+    expect(effectivePreferredQuality(1440, isTv: true), 1080);
+    expect(effectivePreferredQuality(720, isTv: true), 720);
+    expect(effectivePreferredQuality(2160, isTv: false), 2160);
+    expect(playerEngineFor('https://x/movie.mkv', isAndroid: true, isTv: true),
+        PlayerEngine.media3);
+    expect(playerEngineFor('https://x/movie.avi', isAndroid: true, isTv: true),
+        PlayerEngine.mediaKit);
+    expect(playerEngineFor('https://x/movie.mkv', isAndroid: true),
+        PlayerEngine.mediaKit);
   });
 }
