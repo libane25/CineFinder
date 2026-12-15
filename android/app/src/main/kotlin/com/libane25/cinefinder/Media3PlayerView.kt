@@ -242,6 +242,7 @@ class Media3PlayerView(
                 val subLang = args?.get("subtitleLanguage")?.toString()
                 val maxVideoHeight =
                     (args?.get("maxVideoHeight") as? Number)?.toInt() ?: 0
+                val builder = player.trackSelectionParameters.buildUpon()
                 if (maxVideoHeight > 0) {
                     // TV adaptive cap (HLS/DASH renditions). Single
                     // 4K track still plays: Media3 exceeds video
@@ -249,7 +250,6 @@ class Media3PlayerView(
                     builder.setMaxVideoSize(1920, maxVideoHeight)
                     builder.setMaxVideoBitrate(20_000_000)
                 }
-                val builder = player.trackSelectionParameters.buildUpon()
                 if (!audioLang.isNullOrBlank()) {
                     builder.setPreferredAudioLanguage(audioLang)
                 }
