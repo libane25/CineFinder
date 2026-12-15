@@ -363,10 +363,9 @@ class _NavItem extends StatelessWidget {
   }
 }
 
-
 /// Phone Profile tab: account-style header plus the destinations
 /// that moved out of the four-tab pill (Live TV, Downloads,
-/// Providers). Settings themselves live in Library.
+/// Providers, Settings). Library is recent/history/My List only.
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
 
@@ -379,8 +378,8 @@ class ProfileScreen extends StatelessWidget {
           title: Text(title),
           subtitle: Text(subtitle),
           trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.push(
-              context, MaterialPageRoute(builder: (_) => page)),
+          onTap: () =>
+              Navigator.push(context, MaterialPageRoute(builder: (_) => page)),
         ),
       );
     }
@@ -428,7 +427,7 @@ class ProfileScreen extends StatelessWidget {
               'Stream and subtitle add-ons', const ProvidersScreen()),
           const SizedBox(height: 10),
           tile(Icons.settings_outlined, 'Settings',
-              'Playback, languages and backup', const LibraryScreen()),
+              'Playback, languages and backup', const SettingsScreen()),
         ],
       ),
     );

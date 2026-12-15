@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../models.dart';
 import '../backup.dart';
 import '../phone_import.dart';
 import '../playback_settings.dart';
@@ -31,6 +32,101 @@ class LibraryScreen extends StatelessWidget {
           const SnackBar(content: Text('Could not open that file')));
     }
   }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: glassAppBar(context, 'Library', actions: [
+        IconButton(
+          icon: const Icon(Icons.settings_outlined),
+          tooltip: 'Settings',
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const SettingsScreen()),
+          ),
+        ),
+      ]),
+      body: AnimatedBuilder(
+        animation: Store.instance,
+        builder: (context, _) {
+          final store = Store.instance;
+          return ListView(
+            cacheExtent: 800,
+            padding: EdgeInsets.fromLTRB(
+                0,
+                MediaQuery.of(context).padding.top + 84,
+                0,
+                TvController.instance.isTv ? 40 : 120),
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: Row(children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => _playLocalFile(context),
+                      icon: const Icon(Icons.folder_open_outlined),
+                      label: const Text('Play local file'),
+                    ),
+                  ),
+                ]),
+              ),
+              if (store.myList.isEmpty &&
+                  store.history.isEmpty &&
+                  store.continueWatching.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 80),
+                  child: EmptyState(
+                    icon: Icons.bookmark_border,
+                    title: 'Your library is empty',
+                    message:
+                        'Recently viewed, continue watching and My List will show up here.',
+                  ),
+                ),
+              SectionRow(
+                title: 'Recently Viewed',
+                items: store.history,
+                onTap: (m) => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => DetailScreen(item: m)),
+                ),
+              ),
+              SectionRow(
+                title: 'Continue Watching',
+                items: [
+                  for (final e in store.continueWatching)
+                    MetaItem(
+                        id: e.id,
+                        type: e.type,
+                        name: e.name,
+                        poster: e.poster,
+                        background: e.background),
+                ],
+                onTap: (m) => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => DetailScreen(item: m)),
+                ),
+              ),
+              SectionRow(
+                title: 'My List',
+                items: store.myList,
+                onTap: (m) => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => DetailScreen(item: m)),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Settings, separate from Library: playback, languages, TV mode,
+/// phone/TV transfer, backup and history clearing.
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key});
 
   Widget _languageTile(
     BuildContext context, {
@@ -88,80 +184,18 @@ class LibraryScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: glassAppBar(context, 'Library'),
+      appBar: glassAppBar(context, 'Settings'),
       body: AnimatedBuilder(
         animation: Store.instance,
         builder: (context, _) {
           final store = Store.instance;
           return ListView(
-            cacheExtent: 800,
             padding: EdgeInsets.fromLTRB(
                 0,
                 MediaQuery.of(context).padding.top + 84,
                 0,
                 TvController.instance.isTv ? 40 : 120),
             children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                child: Row(children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: () => _playLocalFile(context),
-                      icon: const Icon(Icons.folder_open_outlined),
-                      label: const Text('Play local file'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Glass(
-                      radius: 999,
-                      child: TextButton.icon(
-                        onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const ProvidersScreen()),
-                        ),
-                        icon: const Icon(Icons.extension_outlined,
-                            color: Colors.white),
-                        label: Text('Providers (${store.providers.length})',
-                            style: const TextStyle(color: Colors.white)),
-                      ),
-                    ),
-                  ),
-                ]),
-              ),
-              if (store.myList.isEmpty && store.history.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(top: 80),
-                  child: EmptyState(
-                    icon: Icons.bookmark_border,
-                    title: 'Your library is empty',
-                    message:
-                        'Titles you save to My List and watch will show up here.',
-                  ),
-                ),
-              SectionRow(
-                title: 'My List',
-                items: store.myList,
-                onTap: (m) => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => DetailScreen(item: m)),
-                ),
-              ),
-              SectionRow(
-                title: 'Recently Viewed',
-                items: store.history,
-                onTap: (m) => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => DetailScreen(item: m)),
-                ),
-              ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(18, 28, 18, 10),
-                child: Text('Settings',
-                    style:
-                        TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-              ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 18),
                 child: Card(
@@ -434,7 +468,7 @@ class LibraryScreen extends StatelessWidget {
                     const ListTile(
                       leading: SettingsIcon(Icons.info_rounded),
                       title: Text('CineFinder for Android'),
-                      subtitle: Text('Version 1.4.7 · Catalogue by Cinemeta · '
+                      subtitle: Text('Version 1.4.9 · Catalogue by Cinemeta · '
                           'Streams come from providers you add.'),
                     ),
                   ]),
