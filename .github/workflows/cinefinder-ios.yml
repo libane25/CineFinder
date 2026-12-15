@@ -54,3 +54,8 @@ jobs:
           name: CineFinder-iOS-IPA
           path: CineFinder-v111.ipa
           if-no-files-found: error
+
+# Build only: no write access. Release publishing is limited to the
+# CineFinder Kids Release workflow, which declares contents: write.
+permissions:
+  contents: read
