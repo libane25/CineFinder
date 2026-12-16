@@ -235,6 +235,11 @@ class TvFocusable extends StatefulWidget {
   final bool Function()? onArrowLeft;
   final bool Function()? onArrowUp;
   final bool Function()? onArrowDown;
+
+  /// Home rows handle scrolling themselves (vertical-only row moves,
+  /// no horizontal jump); ensureVisible scrolls every ancestor
+  /// scrollable, which dragged rows sideways on Up/Down.
+  final bool ensureVisibleOnFocus;
   const TvFocusable({
     super.key,
     required this.child,
@@ -247,6 +252,7 @@ class TvFocusable extends StatefulWidget {
     this.onArrowLeft,
     this.onArrowUp,
     this.onArrowDown,
+    this.ensureVisibleOnFocus = true,
   });
 
   @override
@@ -266,7 +272,7 @@ class _TvFocusableState extends State<TvFocusable> {
         setState(() => _focused = f);
         if (f) {
           widget.onFocus?.call();
-          if (tv) {
+          if (tv && widget.ensureVisibleOnFocus) {
             // Minimal scroll only: alignment 0.5 re-centered the whole
             // page on every D-pad press (vertical jump + stutter).
             // Instant jump on TV: an animated scroll moves the target
@@ -402,6 +408,85 @@ class PosterImage extends StatelessWidget {
   }
 }
 
+/// Full-screen backdrop that never flashes: the previous image stays
+/// up until the next one is fully decoded (precached), then a plain
+/// opacity crossfade. The old AnimatedSwitcher + scale zoom swapped
+/// to a bright placeholder gradient while the new backdrop loaded
+/// (light glitch) and resampled every frame on weak TV GPUs.
+class SmoothBackdrop extends StatefulWidget {
+  final String? url;
+  const SmoothBackdrop({super.key, required this.url});
+  @override
+  State<SmoothBackdrop> createState() => _SmoothBackdropState();
+}
+
+class _SmoothBackdropState extends State<SmoothBackdrop> {
+  String? _shown;
+  String? _incoming;
+  bool _incomingReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load(widget.url);
+  }
+
+  @override
+  void didUpdateWidget(SmoothBackdrop old) {
+    super.didUpdateWidget(old);
+    if (old.url != widget.url) _load(widget.url);
+  }
+
+  void _load(String? url) {
+    if (url == null || url.isEmpty) return;
+    if (url == _shown || url == _incoming) return;
+    _incoming = url;
+    _incomingReady = false;
+    precacheImage(CachedNetworkImageProvider(url, maxWidth: 1280), context)
+        .then((_) {
+      if (!mounted || _incoming != url) return;
+      setState(() => _incomingReady = true);
+      Future.delayed(const Duration(milliseconds: 560), () {
+        if (mounted && _incoming == url) {
+          setState(() {
+            _shown = url;
+            _incoming = null;
+            _incomingReady = false;
+          });
+        }
+      });
+    }).catchError((_) {});
+  }
+
+  Widget _layer(String url) => CachedNetworkImage(
+        imageUrl: url,
+        fit: BoxFit.cover,
+        memCacheWidth: 1280,
+        fadeInDuration: Duration.zero,
+        placeholder: (_, __) => const ColoredBox(color: kBg),
+        errorWidget: (_, __, ___) => const ColoredBox(color: kBg),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: kBg,
+      child: Stack(fit: StackFit.expand, children: [
+        if (_shown != null) Positioned.fill(child: _layer(_shown!)),
+        if (_incoming != null && _incoming != _shown)
+          Positioned.fill(
+            child: AnimatedOpacity(
+              opacity: _incomingReady ? 1 : 0,
+              duration: const Duration(milliseconds: 500),
+              curve: Curves.easeOut,
+              child: _layer(_incoming!),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
 class PosterCard extends StatelessWidget {
   final MetaItem item;
   final VoidCallback onTap;
@@ -413,6 +498,7 @@ class PosterCard extends StatelessWidget {
   final bool Function()? onArrowLeft;
   final bool Function()? onArrowUp;
   final bool Function()? onArrowDown;
+  final bool ensureVisibleOnFocus;
   const PosterCard(
       {super.key,
       required this.item,
@@ -424,7 +510,8 @@ class PosterCard extends StatelessWidget {
       this.onArrowRight,
       this.onArrowLeft,
       this.onArrowUp,
-      this.onArrowDown});
+      this.onArrowDown,
+      this.ensureVisibleOnFocus = true});
 
   @override
   Widget build(BuildContext context) {
@@ -447,6 +534,7 @@ class PosterCard extends StatelessWidget {
           onArrowLeft: onArrowLeft,
           onArrowUp: onArrowUp,
           onArrowDown: onArrowDown,
+          ensureVisibleOnFocus: ensureVisibleOnFocus,
           child: Padding(
             padding: const EdgeInsets.all(3),
             child: Column(
@@ -515,6 +603,12 @@ class SectionRow extends StatefulWidget {
   final bool Function(int index)? onArrowDownIndex;
   final void Function(List<FocusNode> nodes)? onRegisterNodes;
 
+  /// TV home: lets the board reveal a landing card horizontally
+  /// (only if not already fully visible) without ensureVisible
+  /// dragging the row sideways on vertical moves.
+  final void Function(ScrollController controller, double stride,
+      double cardWidth, double padding)? onRegisterScroll;
+
   /// TV: first card takes focus when entering content from the rail,
   /// instead of traversal guessing (filters / See-all landing).
   final bool autofocusFirst;
@@ -528,6 +622,7 @@ class SectionRow extends StatefulWidget {
     this.onArrowUpIndex,
     this.onArrowDownIndex,
     this.onRegisterNodes,
+    this.onRegisterScroll,
     this.autofocusFirst = false,
   });
 
@@ -540,13 +635,37 @@ class _SectionRowState extends State<SectionRow> {
   // the ends) instead of geometric traversal, which on a scrolling
   // row regularly landed two cards away or in the row above.
   List<FocusNode> _nodes = [];
+  final _hScroll = ScrollController();
 
   @override
   void dispose() {
+    _hScroll.dispose();
     for (final n in _nodes) {
       n.dispose();
     }
     super.dispose();
+  }
+
+  /// Scroll the row the minimum amount so card [i] is fully visible
+  /// with the left padding intact; never scroll if already visible.
+  void _reveal(int i, double cardWidth) {
+    if (!_hScroll.hasClients) return;
+    const pad = 36.0;
+    final stride = cardWidth + 14;
+    final left = pad + i * stride;
+    final right = left + cardWidth;
+    final pos = _hScroll.position;
+    double? target;
+    if (left < pos.pixels + pad) {
+      target = left - pad;
+    } else if (right > pos.pixels + pos.viewportDimension - 24) {
+      target = right - pos.viewportDimension + 24;
+    }
+    if (target != null) {
+      _hScroll.animateTo(target.clamp(0, pos.maxScrollExtent),
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOut);
+    }
   }
 
   List<FocusNode> _syncNodes() {
@@ -565,12 +684,15 @@ class _SectionRowState extends State<SectionRow> {
     final tv = TvController.instance.isTv;
     final cardWidth = tv ? 112.0 : 128.0;
     final nodes = tv ? _syncNodes() : const <FocusNode>[];
-    if (tv) widget.onRegisterNodes?.call(nodes);
+    if (tv) {
+      widget.onRegisterNodes?.call(nodes);
+      widget.onRegisterScroll?.call(_hScroll, cardWidth + 14, cardWidth, 36);
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(tv ? 24 : 18, tv ? 20 : 22, 8, 10),
+          padding: EdgeInsets.fromLTRB(tv ? 36 : 18, tv ? 20 : 22, 8, 10),
           child: Row(children: [
             Expanded(
               child: Text(widget.title,
@@ -590,9 +712,10 @@ class _SectionRowState extends State<SectionRow> {
         SizedBox(
           height: cardWidth * 1.5 + (tv ? 42 : 64),
           child: ListView.separated(
+            controller: tv ? _hScroll : null,
             scrollDirection: Axis.horizontal,
             cacheExtent: tv ? 360 : null,
-            padding: EdgeInsets.symmetric(horizontal: tv ? 24 : 18),
+            padding: EdgeInsets.symmetric(horizontal: tv ? 36 : 18),
             itemCount: widget.items.length,
             separatorBuilder: (_, __) => SizedBox(width: tv ? 14 : 12),
             itemBuilder: (_, i) => PosterCard(
@@ -600,15 +723,20 @@ class _SectionRowState extends State<SectionRow> {
                 width: cardWidth,
                 focusNode: tv ? nodes[i] : null,
                 autofocus: tv && widget.autofocusFirst && i == 0,
+                ensureVisibleOnFocus: !tv,
                 onArrowRight: tv
                     ? () {
-                        if (i + 1 < nodes.length) nodes[i + 1].requestFocus();
+                        if (i + 1 < nodes.length) {
+                          nodes[i + 1].requestFocus();
+                          _reveal(i + 1, cardWidth);
+                        }
                         return true;
                       }
                     : null,
                 onArrowLeft: tv && i > 0
                     ? () {
                         nodes[i - 1].requestFocus();
+                        _reveal(i - 1, cardWidth);
                         return true;
                       }
                     : null,

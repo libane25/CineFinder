@@ -486,21 +486,22 @@ class _DetailScreenState extends State<DetailScreen> {
     final size = MediaQuery.sizeOf(context);
     return Scaffold(
       body: Stack(fit: StackFit.expand, children: [
-        PosterImage(
-            url: item.backgroundLarge ?? item.posterLarge,
-            radius: 0,
-            maxCacheWidth: 1280),
+        SmoothBackdrop(url: item.backgroundLarge ?? item.posterLarge),
+        // Overall dim + stronger scrims: bright backdrops (Red One)
+        // washed out title/meta/description.
+        Container(color: Colors.black.withValues(alpha: 0.18)),
         Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.centerLeft,
               end: Alignment.centerRight,
               colors: [
-                Color(0xE607070F),
-                Color(0x9907070F),
+                Color(0xF707070F),
+                Color(0xD907070F),
+                Color(0x7307070F),
                 Colors.transparent
               ],
-              stops: [0, 0.45, 0.85],
+              stops: [0, 0.45, 0.72, 0.95],
             ),
           ),
         ),
@@ -509,8 +510,12 @@ class _DetailScreenState extends State<DetailScreen> {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Colors.transparent, Color(0xF207070F)],
-              stops: [0.45, 1],
+              colors: [
+                Colors.transparent,
+                Color(0x9907070F),
+                Color(0xF207070F)
+              ],
+              stops: [0.25, 0.6, 1],
             ),
           ),
         ),
@@ -676,8 +681,8 @@ class _DetailScreenState extends State<DetailScreen> {
         up: () => _go(_aboveStreams),
         down: () => true,
         child: Container(
-          height: 92,
-          padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+          height: 110,
+          padding: const EdgeInsets.fromLTRB(14, 11, 10, 11),
           decoration: BoxDecoration(
             color: const Color(0xD9121220),
             borderRadius: BorderRadius.circular(16),
@@ -699,9 +704,9 @@ class _DetailScreenState extends State<DetailScreen> {
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            fontSize: 12.5,
-                            height: 1.35,
-                            color: Colors.white.withValues(alpha: 0.75))),
+                            fontSize: 12,
+                            height: 1.3,
+                            color: Colors.white.withValues(alpha: 0.78))),
                   ),
                 ],
               ),
@@ -1269,7 +1274,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.65)))
           else if (_tv)
             SizedBox(
-              height: 104,
+              height: 122,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 cacheExtent: 700,

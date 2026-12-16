@@ -76,8 +76,12 @@ class _HomeScreenState extends State<HomeScreen> {
   // first row Up scrolls back to the hero. Geometric traversal
   // trapped focus in Continue Watching / never returned to top.
   final _rowNodes = <String, List<FocusNode>>{};
+  // Row key -> (controller, stride, cardWidth, padding) for minimal
+  // horizontal reveal of a landing card.
+  final _rowScroll = <String, (ScrollController, double, double, double)>{};
   List<String> _rowOrder = [];
   List<FocusNode> _continueNodes = [];
+  final _continueScroll = ScrollController();
   Timer? _heroTimer;
 
   @override
@@ -103,6 +107,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _heroFocusTimer?.cancel();
     _heroController.dispose();
     _scrollController.dispose();
+    _continueScroll.dispose();
     for (final n in _continueNodes) {
       n.dispose();
     }
@@ -258,11 +263,45 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  double? _centerX(FocusNode node) {
+    final ctx = node.context;
+    if (ctx == null) return null;
+    final box = ctx.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    return box.localToGlobal(Offset(box.size.width / 2, 0)).dx;
+  }
+
+  /// Minimal horizontal reveal: scroll the target row only if the
+  /// landing card is not already fully visible. Vertical moves must
+  /// never drag a row sideways (the diagonal-jump bug).
+  void _revealRow(String key, int index) {
+    final info = key == 'continue'
+        ? (_continueScroll, 244.0, 232.0, 36.0)
+        : _rowScroll[key];
+    if (info == null) return;
+    final (controller, stride, cardWidth, pad) = info;
+    if (!controller.hasClients) return;
+    final left = pad + index * stride;
+    final right = left + cardWidth;
+    final pos = controller.position;
+    double? target;
+    if (left < pos.pixels + pad) {
+      target = left - pad;
+    } else if (right > pos.pixels + pos.viewportDimension - 24) {
+      target = right - pos.viewportDimension + 24;
+    }
+    if (target != null) {
+      controller.animateTo(target.clamp(0, pos.maxScrollExtent),
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOut);
+    }
+  }
+
   bool _rowArrow(String key, int index, int dir) {
     final r = _rowOrder.indexOf(key);
     if (r < 0) return false;
     if (dir < 0 && r == 0) {
-      // Back to the top hero.
+      // Back to the top hero; focus stays on the first row.
       if (_scrollController.hasClients) {
         _scrollController.animateTo(0,
             duration: const Duration(milliseconds: 320), curve: Curves.easeOut);
@@ -271,23 +310,53 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     final target = r + dir;
     if (target < 0 || target >= _rowOrder.length) return true;
-    final nodes = _rowNodes[_rowOrder[target]] ?? const <FocusNode>[];
+    final targetKey = _rowOrder[target];
+    final nodes = _rowNodes[targetKey] ?? const <FocusNode>[];
     if (nodes.isEmpty) return true;
-    // Continue cards are wider: map column proportionally-ish by
-    // clamping; same index is close enough and predictable.
-    final node = nodes[index.clamp(0, nodes.length - 1).clamp(0, 7)];
-    node.requestFocus();
-    // Rows live in the bottom viewport under the fixed backdrop:
-    // bring the newly focused row to its top so the previous row
-    // hides above it and the big backdrop stays visible.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final ctx = node.context;
-      if (ctx != null && mounted) {
-        Scrollable.ensureVisible(ctx,
-            alignment: target == 0 ? 0.0 : 0.06,
-            duration: const Duration(milliseconds: 320),
-            curve: Curves.easeOut);
+    // Column-preserving: land on the card whose on-screen centre is
+    // closest to the source card's centre, so Up/Down go straight
+    // down/up even between wide Continue cards and poster rows, and
+    // even when rows are scrolled by different amounts. Same-index
+    // landing + ensureVisible used to jump diagonally right.
+    final sourceNodes = _rowNodes[key] ?? const <FocusNode>[];
+    final sourceX =
+        index < sourceNodes.length ? _centerX(sourceNodes[index]) : null;
+    var landing = index.clamp(0, nodes.length - 1);
+    if (sourceX != null) {
+      var best = double.infinity;
+      for (var i = 0; i < nodes.length; i++) {
+        final x = _centerX(nodes[i]);
+        if (x == null) continue;
+        final d = (x - sourceX).abs();
+        if (d < best) {
+          best = d;
+          landing = i;
+        }
       }
+    }
+    final node = nodes[landing];
+    node.requestFocus();
+    _revealRow(targetKey, landing);
+    // Vertical-only scroll: bring the focused row to the top of the
+    // bottom viewport by animating the page controller directly.
+    // Scrollable.ensureVisible also scrolled the horizontal row.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final ctx = node.context;
+      if (ctx == null) return;
+      final box = ctx.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) return;
+      final size = MediaQuery.sizeOf(context);
+      final viewportTop = size.height * 0.46;
+      // Row title sits ~49px above the cards; keep it visible.
+      final cardTop = box.localToGlobal(Offset.zero).dy;
+      final delta = (cardTop - 49) - (viewportTop + 4);
+      if (delta.abs() < 2) return;
+      final pos = _scrollController.position;
+      _scrollController.animateTo(
+          (pos.pixels + delta).clamp(0, pos.maxScrollExtent),
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOut);
     });
     return true;
   }
@@ -514,6 +583,8 @@ class _HomeScreenState extends State<HomeScreen> {
         autofocusFirst: autofocus,
         onFocusItem: _heroFollow,
         onRegisterNodes: (nodes) => _rowNodes[key] = nodes,
+        onRegisterScroll: (c, stride, w, pad) =>
+            _rowScroll[key] = (c, stride, w, pad),
         onArrowUpIndex: (i) => _rowArrow(key, i, -1),
         onArrowDownIndex: (i) => _rowArrow(key, i, 1),
         onSeeAll: () => Navigator.push(
@@ -566,18 +637,20 @@ class _HomeScreenState extends State<HomeScreen> {
         }
         _rowNodes['continue'] = _continueNodes;
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(18, 22, 18, 12),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+                TvController.instance.isTv ? 36 : 18, 22, 18, 12),
             child: Text('Continue Watching',
                 style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
           ),
           SizedBox(
             height: TvController.instance.isTv ? 158 : 168,
             child: ListView.separated(
+              controller: TvController.instance.isTv ? _continueScroll : null,
               scrollDirection: Axis.horizontal,
               cacheExtent: TvController.instance.isTv ? 360 : 700,
               padding: EdgeInsets.symmetric(
-                  horizontal: TvController.instance.isTv ? 24 : 18),
+                  horizontal: TvController.instance.isTv ? 36 : 18),
               itemCount: entries.length,
               separatorBuilder: (_, __) => const SizedBox(width: 12),
               itemBuilder: (_, i) {
@@ -586,6 +659,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   width: TvController.instance.isTv ? 232 : 240,
                   child: TvFocusable(
                     radius: 20,
+                    ensureVisibleOnFocus: !TvController.instance.isTv,
                     focusNode:
                         TvController.instance.isTv ? _continueNodes[i] : null,
                     onFocus: () => _heroFollow(MetaItem(
@@ -604,6 +678,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ? () {
                             if (i + 1 < _continueNodes.length) {
                               _continueNodes[i + 1].requestFocus();
+                              _revealRow('continue', i + 1);
                             }
                             return true;
                           }
@@ -611,6 +686,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     onArrowLeft: TvController.instance.isTv && i > 0
                         ? () {
                             _continueNodes[i - 1].requestFocus();
+                            _revealRow('continue', i - 1);
                             return true;
                           }
                         : null,
@@ -716,34 +792,23 @@ class _HomeScreenState extends State<HomeScreen> {
         final item = _tvHeroItem(focused);
         return Stack(fit: StackFit.expand, children: [
           RepaintBoundary(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 450),
-              switchInCurve: Curves.easeOut,
-              switchOutCurve: Curves.easeIn,
-              transitionBuilder: (child, animation) => FadeTransition(
-                opacity: animation,
-                child: ScaleTransition(
-                  scale:
-                      Tween<double>(begin: 1.045, end: 1.0).animate(animation),
-                  child: child,
-                ),
-              ),
-              child: SizedBox.expand(
-                key: ValueKey(item.id),
-                child: PosterImage(
-                    url: item.backgroundLarge ?? item.posterLarge,
-                    radius: 0,
-                    maxCacheWidth: 1280),
-              ),
-            ),
+            child: SmoothBackdrop(
+                url: item.backgroundLarge ?? item.posterLarge),
           ),
+          // Overall dim so bright backdrops never wash out text.
+          Container(color: Colors.black.withValues(alpha: 0.16)),
           Container(
             decoration: const BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
-                colors: [kBg, Color(0xB307070F), Colors.transparent],
-                stops: [0, 0.36, 0.72],
+                colors: [
+                  kBg,
+                  Color(0xF207070F),
+                  Color(0x8C07070F),
+                  Colors.transparent
+                ],
+                stops: [0, 0.42, 0.68, 0.92],
               ),
             ),
           ),
@@ -752,8 +817,13 @@ class _HomeScreenState extends State<HomeScreen> {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Colors.transparent, Color(0xE607070F), kBg],
-                stops: [0.34, 0.62, 1],
+                colors: [
+                  Colors.transparent,
+                  Color(0xB307070F),
+                  Color(0xF207070F),
+                  kBg
+                ],
+                stops: [0.2, 0.52, 0.78, 1],
               ),
             ),
           ),
@@ -807,7 +877,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w600,
-                        color: Colors.white.withValues(alpha: 0.9)),
+                        shadows: const [
+                          Shadow(color: Colors.black, blurRadius: 10)
+                        ],
+                        color: Colors.white.withValues(alpha: 0.95)),
                   ),
                   if ((item.description ?? '').isNotEmpty) ...[
                     const SizedBox(height: 8),
@@ -817,7 +890,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         style: TextStyle(
                             fontSize: 14,
                             height: 1.4,
-                            color: Colors.white.withValues(alpha: 0.8))),
+                            shadows: const [
+                              Shadow(color: Colors.black, blurRadius: 10)
+                            ],
+                            color: Colors.white.withValues(alpha: 0.88))),
                   ],
                 ],
               ),
