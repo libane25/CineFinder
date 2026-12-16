@@ -95,8 +95,8 @@ class _DetailScreenState extends State<DetailScreen> {
   FocusNode? get _aboveStreams =>
       _qualityChipNodes.firstOrNull ??
       _providerChipNodes.firstOrNull ??
-      _episodeNodes.lastOrNull ??
-      _myListNode;
+      _episodeNodes.firstOrNull ??
+      _playNode;
 
   /// TV: [child] is display-only inside a TvFocusable stop (inner
   /// button/chip/tile excluded from focus). Phone: child as-is.
@@ -362,6 +362,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_tv) return _tvScaffold();
     return Scaffold(
       body: CustomScrollView(
         cacheExtent: 900,
@@ -476,6 +477,262 @@ class _DetailScreenState extends State<DetailScreen> {
             runSpacing: 8,
             children: [for (final p in people.take(10)) _chip(p)]),
       ]),
+    );
+  }
+
+  /// TV detail (Stremio-TV style): backdrop is the whole background,
+  /// title/meta/description top-left at readable-not-huge size,
+  /// provider chips + source cards in a horizontal row at the bottom.
+  /// Everything fits one screen; no giant blue mobile layout.
+  Widget _tvScaffold() {
+    final size = MediaQuery.sizeOf(context);
+    return Scaffold(
+      body: Stack(fit: StackFit.expand, children: [
+        PosterImage(
+            url: item.backgroundLarge ?? item.posterLarge,
+            radius: 0,
+            maxCacheWidth: 1280),
+        Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [Color(0xE607070F), Color(0x9907070F), Colors.transparent],
+              stops: [0, 0.45, 0.85],
+            ),
+          ),
+        ),
+        Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.transparent, Color(0xF207070F)],
+              stops: [0.45, 1],
+            ),
+          ),
+        ),
+        SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: size.height),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(40, 30, 40, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  SizedBox(height: size.height * 0.16),
+                  if (item.logo != null && item.logo!.isNotEmpty)
+                    Image.network(item.logo!,
+                        height: 64,
+                        width: 300,
+                        fit: BoxFit.contain,
+                        alignment: Alignment.centerLeft,
+                        errorBuilder: (_, __, ___) => _tvTitle())
+                  else
+                    _tvTitle(),
+                  const SizedBox(height: 8),
+                  Text(
+                    [
+                      item.name,
+                      if (item.yearLabel.isNotEmpty) '(${item.yearLabel})',
+                    ].join(' '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 17, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    [
+                      if (item.rating != null)
+                        '★ ${item.rating!.toStringAsFixed(1)}',
+                      if (item.runtime != null && item.runtime!.isNotEmpty)
+                        item.runtime!,
+                      item.type == 'series' ? 'Series' : 'Movie',
+                      ...item.genres.take(3),
+                      if (item.cast.isNotEmpty) item.cast.take(2).join(', '),
+                    ].join('   '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 14,
+                        color: Colors.white.withValues(alpha: 0.85)),
+                  ),
+                  if ((item.description ?? '').isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: 640,
+                      child: Text(item.description!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 14,
+                              height: 1.4,
+                              color: Colors.white.withValues(alpha: 0.8))),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Row(children: [
+                    _tvStop(
+                      node: _playNode,
+                      autofocus: true,
+                      onTap: _playBest,
+                      right: () => _go(_myListNode),
+                      down: () => _go(_belowActions),
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 20, vertical: 10),
+                            textStyle: const TextStyle(
+                                fontSize: 15, fontWeight: FontWeight.w800)),
+                        onPressed: _playBest,
+                        icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                        label: Text(_loadingStreams
+                            ? 'Finding source…'
+                            : kKidsMode
+                                ? 'Play · Best for device'
+                                : 'Play · ${qualityHeightLabel(effectivePreferredQuality(Store.instance.preferredQuality, isTv: true))}'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    AnimatedBuilder(
+                      animation: Store.instance,
+                      builder: (context, _) {
+                        final saved = Store.instance.inMyList(item.id);
+                        return _tvStop(
+                          node: _myListNode,
+                          onTap: () => Store.instance.toggleMyList(item),
+                          left: () => _go(_playNode),
+                          right: () => _go(_imdbNode),
+                          up: () => _go(_playNode),
+                          down: () => _go(_belowActions),
+                          child: Glass(
+                            radius: 999,
+                            child: TextButton.icon(
+                              onPressed: () =>
+                                  Store.instance.toggleMyList(item),
+                              icon: Icon(saved ? Icons.check : Icons.add,
+                                  color: Colors.white, size: 18),
+                              label: Text(saved ? 'In My List' : 'My List',
+                                  style: const TextStyle(color: Colors.white)),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 10),
+                    _tvStop(
+                      node: _imdbNode,
+                      onTap: () {},
+                      left: () => _go(_myListNode),
+                      up: () => _go(_playNode),
+                      down: () => _go(_belowActions),
+                      child: Glass(
+                        radius: 999,
+                        child: TextButton.icon(
+                          onPressed: () {},
+                          icon: const Icon(Icons.star_rounded,
+                              color: Color(0xFFFACC15), size: 18),
+                          label: Text(
+                              item.rating != null
+                                  ? item.rating!.toStringAsFixed(1)
+                                  : 'IMDb',
+                              style: const TextStyle(color: Colors.white)),
+                        ),
+                      ),
+                    ),
+                  ]),
+                  if (_loadingMeta)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 16),
+                      child: CircularProgressIndicator(color: kAccent),
+                    ),
+                  if (item.type == 'series' && _episodes.isNotEmpty)
+                    _episodesSection(),
+                  const SizedBox(height: 16),
+                  _streamsSection(),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _tvTitle() => Text(item.name,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+          fontSize: 34,
+          height: 1.05,
+          fontWeight: FontWeight.w900,
+          shadows: [Shadow(color: Colors.black, blurRadius: 14)]));
+
+  Widget _tvStreamCard(StreamItem stream, int index, VoidCallback play) {
+    final direct = stream.isDirect;
+    return SizedBox(
+      width: 340,
+      child: _tvStop(
+        node: _streamNodes[index],
+        radius: 16,
+        onTap: play,
+        left: () =>
+            _go(index > 0 ? _streamNodes[index - 1] : null),
+        right: () => _go(index + 1 < _streamNodes.length
+            ? _streamNodes[index + 1]
+            : null),
+        up: () => _go(_aboveStreams),
+        down: () => true,
+        child: Container(
+          height: 112,
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+          decoration: BoxDecoration(
+            color: const Color(0xD9121220),
+            borderRadius: BorderRadius.circular(16),
+            border:
+                Border.all(color: Colors.white.withValues(alpha: 0.14)),
+          ),
+          child: Row(children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(stream.headline,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 5),
+                  Expanded(
+                    child: Text(stream.detailText,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.35,
+                            color: Colors.white.withValues(alpha: 0.75))),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: direct
+                    ? const Color(0xFF16A34A)
+                    : Colors.white.withValues(alpha: 0.14),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(direct ? Icons.play_arrow : Icons.link_off,
+                  color: Colors.white),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -641,7 +898,7 @@ class _DetailScreenState extends State<DetailScreen> {
             left: () => _go(i > 0 ? _seasonNodes[i - 1] : null),
             right: () =>
                 _go(i + 1 < _seasonNodes.length ? _seasonNodes[i + 1] : null),
-            up: () => _go(_myListNode),
+            up: () => _go(_playNode),
             down: () => _go(_episodeNodes.firstOrNull),
             child: ChoiceChip(
               label:
@@ -654,6 +911,64 @@ class _DetailScreenState extends State<DetailScreen> {
         ),
       ),
       const SizedBox(height: 8),
+      if (_tv)
+        SizedBox(
+          height: 72,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            cacheExtent: 700,
+            itemCount: episodes.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 10),
+            itemBuilder: (_, ei) => SizedBox(
+              width: 260,
+              child: _tvStop(
+                node: _episodeNodes[ei],
+                radius: 14,
+                onTap: () {
+                  setState(() => _selectedEpisodeId = episodes[ei].id);
+                  _loadStreams(episodes[ei].id);
+                },
+                left: () => _go(ei > 0 ? _episodeNodes[ei - 1] : null),
+                right: () => _go(ei + 1 < _episodeNodes.length
+                    ? _episodeNodes[ei + 1]
+                    : null),
+                up: () => _go(_seasonNodes.firstOrNull ?? _playNode),
+                down: () => _go(_providerChipNodes.firstOrNull ??
+                    _qualityChipNodes.firstOrNull ??
+                    _streamNodes.firstOrNull),
+                child: Container(
+                  height: 64,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: _selectedEpisodeId == episodes[ei].id
+                        ? kAccent.withValues(alpha: 0.35)
+                        : const Color(0xD9121220),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.14)),
+                  ),
+                  child: Row(children: [
+                    PosterImage(
+                        url: episodes[ei].thumbnail,
+                        width: 72,
+                        height: 44,
+                        radius: 8),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                          '${episodes[ei].number}. ${episodes[ei].title}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w700)),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        )
+      else
       for (var ei = 0; ei < episodes.length; ei++)
         _tvStop(
           node: _tv ? _episodeNodes[ei] : _playNode,
@@ -714,9 +1029,10 @@ class _DetailScreenState extends State<DetailScreen> {
     bool visible(StreamItem s) =>
         (_providerFilter == null || s.providerName == _providerFilter) &&
         (_qualityFilter == null || s.qualityHeight == _qualityFilter);
-    final providerNames = _streamsByProvider.length > 1
-        ? _streamsByProvider.keys.toList()
-        : <String>[];
+    final providerNames =
+        (_streamsByProvider.length > 1 || (_tv && _streamsByProvider.isNotEmpty))
+            ? _streamsByProvider.keys.toList()
+            : <String>[];
     final visibleStreams = [
       for (final entry in _streamsByProvider.entries)
         ...entry.value.where(visible)
@@ -777,7 +1093,7 @@ class _DetailScreenState extends State<DetailScreen> {
             ),
             const SizedBox(height: 12),
           ],
-          if (_streamsByProvider.length > 1) ...[
+          if (providerNames.isNotEmpty) ...[
             SizedBox(
               height: _tv ? 44 : 40,
               child: ListView(scrollDirection: Axis.horizontal, children: [
@@ -785,7 +1101,7 @@ class _DetailScreenState extends State<DetailScreen> {
                   node: _tv ? _providerChipNodes[0] : _playNode,
                   onTap: () => setState(() => _providerFilter = null),
                   right: () => _go(_providerChipNodes.elementAtOrNull(1)),
-                  up: () => _go(_episodeNodes.lastOrNull ?? _myListNode),
+                  up: () => _go(_episodeNodes.firstOrNull ?? _playNode),
                   down: () => _go(_qualityChipNodes.firstOrNull ??
                       _streamNodes.firstOrNull),
                   child: ChoiceChip(
@@ -803,7 +1119,7 @@ class _DetailScreenState extends State<DetailScreen> {
                         setState(() => _providerFilter = providerNames[i]),
                     left: () => _go(_providerChipNodes[i]),
                     right: () => _go(_providerChipNodes.elementAtOrNull(i + 2)),
-                    up: () => _go(_episodeNodes.lastOrNull ?? _myListNode),
+                    up: () => _go(_episodeNodes.firstOrNull ?? _playNode),
                     down: () => _go(_qualityChipNodes.firstOrNull ??
                         _streamNodes.firstOrNull),
                     child: ChoiceChip(
@@ -827,8 +1143,8 @@ class _DetailScreenState extends State<DetailScreen> {
                   onTap: () => setState(() => _qualityFilter = null),
                   right: () => _go(_qualityChipNodes.elementAtOrNull(1)),
                   up: () => _go(_providerChipNodes.firstOrNull ??
-                      _episodeNodes.lastOrNull ??
-                      _myListNode),
+                      _episodeNodes.firstOrNull ??
+                      _playNode),
                   down: () => _go(_streamNodes.firstOrNull),
                   child: ChoiceChip(
                       label: const Text('All qualities'),
@@ -942,6 +1258,17 @@ class _DetailScreenState extends State<DetailScreen> {
           else if (_streamError != null)
             Text(_streamError!,
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.65)))
+          else if (_tv)
+            SizedBox(
+              height: 124,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                cacheExtent: 700,
+                itemCount: visibleStreams.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (_, i) => _streamCard(visibleStreams[i], i),
+              ),
+            )
           else
             for (final entry in _streamsByProvider.entries)
               if (entry.value.any(visible)) ...[
@@ -965,15 +1292,13 @@ class _DetailScreenState extends State<DetailScreen> {
           episodeLabel: ep == null ? null : 'S${ep.season} E${ep.number}');
     }
 
+    if (_tv) return _tvStreamCard(stream, index, play);
     return _tvStop(
-      node: _tv ? _streamNodes[index] : _playNode,
+      node: _playNode,
       radius: 16,
       onTap: play,
-      up: () => _go(index > 0 ? _streamNodes[index - 1] : _aboveStreams),
-      // Last stream: let Down fall through to More Like This row.
-      down: index + 1 < _streamNodes.length
-          ? () => _go(_streamNodes[index + 1])
-          : () => false,
+      up: () => _go(_aboveStreams),
+      down: () => false,
       child: Card(
         margin: const EdgeInsets.symmetric(vertical: 5),
         child: ListTile(

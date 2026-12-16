@@ -313,7 +313,7 @@ class _TvFocusableState extends State<TvFocusable> {
         // not the whole row/page behind it.
         child: RepaintBoundary(
           child: AnimatedScale(
-            scale: tv && _focused ? 1.08 : 1.0,
+            scale: tv && _focused ? 1.06 : 1.0,
             duration: Duration(milliseconds: tv ? 160 : 180),
             curve: Curves.easeOut,
             child: AnimatedContainer(
@@ -325,11 +325,18 @@ class _TvFocusableState extends State<TvFocusable> {
                 // halo fill behind the card, Stremio-style, still
                 // zero blur/offscreen cost.
                 color: tv && _focused
-                    ? Colors.white.withValues(alpha: 0.20)
+                    ? Colors.white.withValues(alpha: 0.28)
                     : Colors.transparent,
                 border: tv && _focused
-                    ? Border.all(
-                        color: Colors.white.withValues(alpha: 0.85), width: 2)
+                    ? Border.all(color: Colors.white, width: 3)
+                    : null,
+                boxShadow: tv && _focused
+                    ? [
+                        BoxShadow(
+                            color: Colors.white.withValues(alpha: 0.35),
+                            blurRadius: 18,
+                            spreadRadius: 2)
+                      ]
                     : null,
               ),
               child: widget.child,
@@ -404,6 +411,8 @@ class PosterCard extends StatelessWidget {
   final bool autofocus;
   final bool Function()? onArrowRight;
   final bool Function()? onArrowLeft;
+  final bool Function()? onArrowUp;
+  final bool Function()? onArrowDown;
   const PosterCard(
       {super.key,
       required this.item,
@@ -413,7 +422,9 @@ class PosterCard extends StatelessWidget {
       this.focusNode,
       this.autofocus = false,
       this.onArrowRight,
-      this.onArrowLeft});
+      this.onArrowLeft,
+      this.onArrowUp,
+      this.onArrowDown});
 
   @override
   Widget build(BuildContext context) {
@@ -434,6 +445,8 @@ class PosterCard extends StatelessWidget {
           autofocus: autofocus,
           onArrowRight: onArrowRight,
           onArrowLeft: onArrowLeft,
+          onArrowUp: onArrowUp,
+          onArrowDown: onArrowDown,
           child: Padding(
             padding: const EdgeInsets.all(3),
             child: Column(
@@ -498,6 +511,9 @@ class SectionRow extends StatefulWidget {
   final void Function(MetaItem) onTap;
   final void Function(MetaItem)? onFocusItem;
   final VoidCallback? onSeeAll;
+  final bool Function(int index)? onArrowUpIndex;
+  final bool Function(int index)? onArrowDownIndex;
+  final void Function(List<FocusNode> nodes)? onRegisterNodes;
 
   /// TV: first card takes focus when entering content from the rail,
   /// instead of traversal guessing (filters / See-all landing).
@@ -509,6 +525,9 @@ class SectionRow extends StatefulWidget {
     required this.onTap,
     this.onFocusItem,
     this.onSeeAll,
+    this.onArrowUpIndex,
+    this.onArrowDownIndex,
+    this.onRegisterNodes,
     this.autofocusFirst = false,
   });
 
@@ -544,8 +563,9 @@ class _SectionRowState extends State<SectionRow> {
   Widget build(BuildContext context) {
     if (widget.items.isEmpty) return const SizedBox.shrink();
     final tv = TvController.instance.isTv;
-    final cardWidth = tv ? 134.0 : 128.0;
+    final cardWidth = tv ? 112.0 : 128.0;
     final nodes = tv ? _syncNodes() : const <FocusNode>[];
+    if (tv) widget.onRegisterNodes?.call(nodes);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -555,7 +575,7 @@ class _SectionRowState extends State<SectionRow> {
             Expanded(
               child: Text(widget.title,
                   style: TextStyle(
-                      fontSize: tv ? 22 : 19, fontWeight: FontWeight.w800)),
+                      fontSize: tv ? 19 : 19, fontWeight: FontWeight.w800)),
             ),
             if (widget.onSeeAll != null)
               // Not a D-pad stop on TV: it sat between rows and stole
@@ -568,7 +588,7 @@ class _SectionRowState extends State<SectionRow> {
           ]),
         ),
         SizedBox(
-          height: cardWidth * 1.5 + (tv ? 46 : 64),
+          height: cardWidth * 1.5 + (tv ? 42 : 64),
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             cacheExtent: tv ? 360 : null,
@@ -591,6 +611,12 @@ class _SectionRowState extends State<SectionRow> {
                         nodes[i - 1].requestFocus();
                         return true;
                       }
+                    : null,
+                onArrowUp: tv && widget.onArrowUpIndex != null
+                    ? () => widget.onArrowUpIndex!(i)
+                    : null,
+                onArrowDown: tv && widget.onArrowDownIndex != null
+                    ? () => widget.onArrowDownIndex!(i)
                     : null,
                 onTap: () => widget.onTap(widget.items[i]),
                 onFocus: () => widget.onFocusItem?.call(widget.items[i])),

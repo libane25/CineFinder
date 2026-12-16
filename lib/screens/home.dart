@@ -70,6 +70,14 @@ class _HomeScreenState extends State<HomeScreen> {
   final _focusedItem = ValueNotifier<MetaItem?>(null);
   Timer? _heroFocusTimer;
   final _heroController = PageController();
+  final _scrollController = ScrollController();
+  // Deterministic TV row navigation: row key -> card focus nodes,
+  // in display order. Up/Down move exactly one row (same column),
+  // first row Up scrolls back to the hero. Geometric traversal
+  // trapped focus in Continue Watching / never returned to top.
+  final _rowNodes = <String, List<FocusNode>>{};
+  List<String> _rowOrder = [];
+  List<FocusNode> _continueNodes = [];
   Timer? _heroTimer;
 
   @override
@@ -94,6 +102,10 @@ class _HomeScreenState extends State<HomeScreen> {
     _heroTimer?.cancel();
     _heroFocusTimer?.cancel();
     _heroController.dispose();
+    _scrollController.dispose();
+    for (final n in _continueNodes) {
+      n.dispose();
+    }
     _focusedItem.dispose();
     super.dispose();
   }
@@ -238,6 +250,36 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _heroFollow(MetaItem m) {
+    if (!TvController.instance.isTv || _focusedItem.value?.id == m.id) return;
+    _heroFocusTimer?.cancel();
+    _heroFocusTimer = Timer(const Duration(milliseconds: 90), () {
+      if (mounted) _focusedItem.value = m;
+    });
+  }
+
+  bool _rowArrow(String key, int index, int dir) {
+    final r = _rowOrder.indexOf(key);
+    if (r < 0) return false;
+    if (dir < 0 && r == 0) {
+      // Back to the top hero.
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(0,
+            duration: const Duration(milliseconds: 320),
+            curve: Curves.easeOut);
+      }
+      return true;
+    }
+    final target = r + dir;
+    if (target < 0 || target >= _rowOrder.length) return true;
+    final nodes = _rowNodes[_rowOrder[target]] ?? const <FocusNode>[];
+    if (nodes.isEmpty) return true;
+    // Continue cards are wider: map column proportionally-ish by
+    // clamping; same index is close enough and predictable.
+    nodes[index.clamp(0, nodes.length - 1).clamp(0, 7)].requestFocus();
+    return true;
+  }
+
   void _open(MetaItem item) {
     if (!TvController.instance.isTv) {
       Navigator.push(
@@ -291,6 +333,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final filters = ['All', 'Movies', 'Series', ..._genres];
     final tv = TvController.instance.isTv;
     final scroll = CustomScrollView(
+      controller: _scrollController,
       cacheExtent: tv ? 320 : null,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
@@ -405,10 +448,25 @@ class _HomeScreenState extends State<HomeScreen> {
         if (kKidsMode &&
             _visibleSections.isNotEmpty &&
             _visibleSections.first.title == 'Islamic Kids') ...[
+          Builder(builder: (_) {
+            _rowOrder = [
+              'section:Islamic Kids',
+              if (Store.instance.continueWatching.isNotEmpty) 'continue',
+              for (final s in _visibleSections.skip(1)) 'section:${s.title}',
+            ];
+            return const SizedBox.shrink();
+          }),
           _sectionRow(_visibleSections.first, autofocus: true),
           _continueRow(),
           for (final section in _visibleSections.skip(1)) _sectionRow(section),
         ] else ...[
+          Builder(builder: (_) {
+            _rowOrder = [
+              if (Store.instance.continueWatching.isNotEmpty) 'continue',
+              for (final s in _visibleSections) 'section:${s.title}',
+            ];
+            return const SizedBox.shrink();
+          }),
           _continueRow(),
           for (var i = 0; i < _visibleSections.length; i++)
             _sectionRow(_visibleSections[i],
@@ -419,24 +477,17 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _sectionRow(_Section section, {bool autofocus = false}) {
+    final key = 'section:${section.title}';
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SectionRow(
         title: section.title,
         items: section.items,
         onTap: _open,
         autofocusFirst: autofocus,
-        onFocusItem: (m) {
-          if (!TvController.instance.isTv || _focusedItem.value?.id == m.id) {
-            return;
-          }
-          // Debounce: swapping + decoding a full backdrop on every
-          // D-pad press is what made navigation feel like wading.
-          // Hero follows once focus settles for 200ms.
-          _heroFocusTimer?.cancel();
-          _heroFocusTimer = Timer(const Duration(milliseconds: 120), () {
-            if (mounted) _focusedItem.value = m;
-          });
-        },
+        onFocusItem: _heroFollow,
+        onRegisterNodes: (nodes) => _rowNodes[key] = nodes,
+        onArrowUpIndex: (i) => _rowArrow(key, i, -1),
+        onArrowDownIndex: (i) => _rowArrow(key, i, 1),
         onSeeAll: () => Navigator.push(
           context,
           MaterialPageRoute(
@@ -458,7 +509,7 @@ class _HomeScreenState extends State<HomeScreen> {
       physics: const NeverScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: TvController.instance.isTv ? 7 : 3,
+        crossAxisCount: TvController.instance.isTv ? 8 : 3,
         mainAxisSpacing: 16,
         crossAxisSpacing: 12,
         childAspectRatio: 0.52,
@@ -478,6 +529,14 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (context, _) {
         final entries = Store.instance.continueWatching;
         if (entries.isEmpty) return const SizedBox.shrink();
+        if (TvController.instance.isTv &&
+            _continueNodes.length != entries.length) {
+          for (final n in _continueNodes) {
+            n.dispose();
+          }
+          _continueNodes = List.generate(entries.length, (_) => FocusNode());
+        }
+        _rowNodes['continue'] = _continueNodes;
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Padding(
             padding: EdgeInsets.fromLTRB(18, 22, 18, 12),
@@ -485,7 +544,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
           ),
           SizedBox(
-            height: TvController.instance.isTv ? 190 : 168,
+            height: TvController.instance.isTv ? 158 : 168,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               cacheExtent: TvController.instance.isTv ? 360 : 700,
@@ -496,9 +555,38 @@ class _HomeScreenState extends State<HomeScreen> {
               itemBuilder: (_, i) {
                 final e = entries[i];
                 return SizedBox(
-                  width: TvController.instance.isTv ? 280 : 240,
+                  width: TvController.instance.isTv ? 232 : 240,
                   child: TvFocusable(
                     radius: 20,
+                    focusNode: TvController.instance.isTv
+                        ? _continueNodes[i]
+                        : null,
+                    onFocus: () => _heroFollow(MetaItem(
+                        id: e.id,
+                        type: e.type,
+                        name: e.name,
+                        poster: e.poster,
+                        background: e.background)),
+                    onArrowUp: TvController.instance.isTv
+                        ? () => _rowArrow('continue', i, -1)
+                        : null,
+                    onArrowDown: TvController.instance.isTv
+                        ? () => _rowArrow('continue', i, 1)
+                        : null,
+                    onArrowRight: TvController.instance.isTv
+                        ? () {
+                            if (i + 1 < _continueNodes.length) {
+                              _continueNodes[i + 1].requestFocus();
+                            }
+                            return true;
+                          }
+                        : null,
+                    onArrowLeft: TvController.instance.isTv && i > 0
+                        ? () {
+                            _continueNodes[i - 1].requestFocus();
+                            return true;
+                          }
+                        : null,
                     onTap: () {
                       if (e.streamUrl != null) {
                         Navigator.push(
@@ -533,8 +621,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           Stack(children: [
                             PosterImage(
                                 url: e.background ?? e.poster,
-                                width: TvController.instance.isTv ? 280 : 240,
-                                height: TvController.instance.isTv ? 140 : 120,
+                                width: TvController.instance.isTv ? 232 : 240,
+                                height: TvController.instance.isTv ? 116 : 120,
                                 radius: 20),
                             Positioned.fill(
                               child: Center(
@@ -894,7 +982,7 @@ class SectionGridScreen extends StatelessWidget {
             TvController.instance.isTv ? 28 : 18,
             40),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: TvController.instance.isTv ? 7 : 3,
+          crossAxisCount: TvController.instance.isTv ? 8 : 3,
           mainAxisSpacing: 16,
           crossAxisSpacing: 12,
           childAspectRatio: 0.52,

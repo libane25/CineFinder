@@ -27,3 +27,13 @@ Android release signing uses `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, 
 
 ## License
 GPL-3.0 (see LICENSE).
+
+
+## Credits
+
+TV layout patterns (full-bleed backdrop meta preview, horizontal
+source cards, poster-row focus) are inspired by the open-source
+[Stremio](https://github.com/Stremio/stremio-web) project
+(© Smart Code OOD, GPL-2.0). No Stremio code is included; the
+patterns were reimplemented in Flutter for CineFinder (GPL-3.0).
+Catalogue metadata by Cinemeta.

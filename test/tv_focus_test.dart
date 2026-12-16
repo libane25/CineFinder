@@ -134,7 +134,7 @@ void main() {
     expect(focused.last, 'm0');
   });
 
-  testWidgets('TV detail: D-pad lands Play->Sources->IMDb->MyList->Play',
+  testWidgets('TV detail: D-pad lands Play->MyList->IMDb->MyList->Play',
       (tester) async {
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 2.0;
@@ -162,10 +162,10 @@ void main() {
     expect(near('Play'), isTrue, reason: 'autofocus Play');
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump(const Duration(milliseconds: 150));
-    expect(near('Sources'), isTrue, reason: 'Right -> Sources');
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    expect(near('My List'), isTrue, reason: 'Right -> My List');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump(const Duration(milliseconds: 150));
-    expect(near('IMDb'), isTrue, reason: 'Down -> IMDb');
+    expect(near('IMDb'), isTrue, reason: 'Right -> IMDb');
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.pump(const Duration(milliseconds: 150));
     expect(near('My List'), isTrue, reason: 'Left -> My List');

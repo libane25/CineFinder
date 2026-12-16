@@ -475,7 +475,7 @@ class SettingsScreen extends StatelessWidget {
                           leading: const SettingsIcon(Icons.info_rounded),
                           title: const Text('CineFinder'),
                           subtitle: Text(
-                              'Version ${version ?? '…'} · Catalogue by Cinemeta · '
+                              'Version ${version ?? '…'} · Catalogue by Cinemeta · TV design inspired by Stremio (GPL) · '
                               'Streams come from providers you add.'),
                         );
                       },
