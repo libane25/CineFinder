@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../api.dart';
 import '../kids.dart';
@@ -466,11 +467,18 @@ class SettingsScreen extends StatelessWidget {
                             const SnackBar(content: Text('History cleared')));
                       },
                     ),
-                    const ListTile(
-                      leading: SettingsIcon(Icons.info_rounded),
-                      title: Text('CineFinder for Android'),
-                      subtitle: Text('Version 1.4.15 · Catalogue by Cinemeta · '
-                          'Streams come from providers you add.'),
+                    FutureBuilder<PackageInfo>(
+                      future: PackageInfo.fromPlatform(),
+                      builder: (context, snapshot) {
+                        final version = snapshot.data?.version;
+                        return ListTile(
+                          leading: const SettingsIcon(Icons.info_rounded),
+                          title: const Text('CineFinder'),
+                          subtitle: Text(
+                              'Version ${version ?? '…'} · Catalogue by Cinemeta · '
+                              'Streams come from providers you add.'),
+                        );
+                      },
                     ),
                   ]),
                 ),
