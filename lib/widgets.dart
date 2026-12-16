@@ -313,11 +313,11 @@ class _TvFocusableState extends State<TvFocusable> {
         // not the whole row/page behind it.
         child: RepaintBoundary(
           child: AnimatedScale(
-            scale: tv && _focused ? 1.05 : 1.0,
-            duration: Duration(milliseconds: tv ? 0 : 180),
+            scale: tv && _focused ? 1.08 : 1.0,
+            duration: Duration(milliseconds: tv ? 160 : 180),
             curve: Curves.easeOut,
             child: AnimatedContainer(
-              duration: Duration(milliseconds: tv ? 0 : 180),
+              duration: Duration(milliseconds: tv ? 160 : 180),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(widget.radius),
                 // No border line (the old accent border showed as blue
@@ -325,8 +325,12 @@ class _TvFocusableState extends State<TvFocusable> {
                 // halo fill behind the card, Stremio-style, still
                 // zero blur/offscreen cost.
                 color: tv && _focused
-                    ? Colors.white.withValues(alpha: 0.16)
+                    ? Colors.white.withValues(alpha: 0.20)
                     : Colors.transparent,
+                border: tv && _focused
+                    ? Border.all(
+                        color: Colors.white.withValues(alpha: 0.85), width: 2)
+                    : null,
               ),
               child: widget.child,
             ),
@@ -540,7 +544,7 @@ class _SectionRowState extends State<SectionRow> {
   Widget build(BuildContext context) {
     if (widget.items.isEmpty) return const SizedBox.shrink();
     final tv = TvController.instance.isTv;
-    final cardWidth = tv ? 118.0 : 128.0;
+    final cardWidth = tv ? 134.0 : 128.0;
     final nodes = tv ? _syncNodes() : const <FocusNode>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -551,7 +555,7 @@ class _SectionRowState extends State<SectionRow> {
             Expanded(
               child: Text(widget.title,
                   style: TextStyle(
-                      fontSize: tv ? 20 : 19, fontWeight: FontWeight.w800)),
+                      fontSize: tv ? 22 : 19, fontWeight: FontWeight.w800)),
             ),
             if (widget.onSeeAll != null)
               // Not a D-pad stop on TV: it sat between rows and stole

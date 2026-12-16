@@ -239,9 +239,32 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _open(MetaItem item) {
+    if (!TvController.instance.isTv) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => DetailScreen(item: item)),
+      );
+      return;
+    }
+    // TV: smooth cinematic fade into the detail backdrop (Stremio-like),
+    // instead of the abrupt Material slide.
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => DetailScreen(item: item)),
+      PageRouteBuilder(
+        transitionDuration: const Duration(milliseconds: 420),
+        reverseTransitionDuration: const Duration(milliseconds: 260),
+        pageBuilder: (_, __, ___) => DetailScreen(item: item),
+        transitionsBuilder: (_, animation, __, child) => FadeTransition(
+          opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+          child: SlideTransition(
+            position: Tween<Offset>(
+                    begin: const Offset(0, 0.025), end: Offset.zero)
+                .animate(
+                    CurvedAnimation(parent: animation, curve: Curves.easeOut)),
+            child: child,
+          ),
+        ),
+      ),
     );
   }
 
@@ -350,7 +373,8 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (_hero.isNotEmpty)
         TvController.instance.isTv ? _tvHero() : _heroCarousel(),
-      SizedBox(height: TvController.instance.isTv ? 10 : 16),
+      SizedBox(height: TvController.instance.isTv ? 6 : 16),
+      if (!TvController.instance.isTv)
       SizedBox(
         height: 40,
         child: ListView.separated(
@@ -409,7 +433,7 @@ class _HomeScreenState extends State<HomeScreen> {
           // D-pad press is what made navigation feel like wading.
           // Hero follows once focus settles for 200ms.
           _heroFocusTimer?.cancel();
-          _heroFocusTimer = Timer(const Duration(milliseconds: 200), () {
+          _heroFocusTimer = Timer(const Duration(milliseconds: 120), () {
             if (mounted) _focusedItem.value = m;
           });
         },
@@ -573,19 +597,34 @@ class _HomeScreenState extends State<HomeScreen> {
                 (!kKidsMode || isIslamicKidsTitle(focused.name)))
             ? focused
             : _hero.first;
+        final size = MediaQuery.sizeOf(context);
+        final height = (size.height * 0.52).clamp(340.0, 470.0);
         return SizedBox(
-          height: 302,
+          height: height,
           child: Stack(fit: StackFit.expand, children: [
-            Positioned(
-              right: 0,
-              top: 0,
-              bottom: 0,
-              width: MediaQuery.of(context).size.width * 0.66,
-              child: RepaintBoundary(
-                child: PosterImage(
-                    url: item.backgroundLarge ?? item.posterLarge,
-                    radius: 0,
-                    maxCacheWidth: 640),
+            // Full-bleed cinematic backdrop, crossfading + slow zoom
+            // as D-pad focus moves (Stremio TV hero). RepaintBoundary
+            // keeps rows below out of the repaint.
+            RepaintBoundary(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 450),
+                switchInCurve: Curves.easeOut,
+                switchOutCurve: Curves.easeIn,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: 1.045, end: 1.0)
+                        .animate(animation),
+                    child: child,
+                  ),
+                ),
+                child: SizedBox.expand(
+                  key: ValueKey(item.id),
+                  child: PosterImage(
+                      url: item.backgroundLarge ?? item.posterLarge,
+                      radius: 0,
+                      maxCacheWidth: 1280),
+                ),
               ),
             ),
             Container(
@@ -593,62 +632,80 @@ class _HomeScreenState extends State<HomeScreen> {
                 gradient: LinearGradient(
                   begin: Alignment.centerLeft,
                   end: Alignment.centerRight,
-                  colors: [kBg, Color(0xE607070F), Colors.transparent],
-                  stops: [0, 0.42, 0.78],
+                  colors: [kBg, Color(0xCC07070F), Colors.transparent],
+                  stops: [0, 0.38, 0.75],
+                ),
+              ),
+            ),
+            Container(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, kBg],
+                  stops: [0.55, 1],
                 ),
               ),
             ),
             Positioned(
-              left: 28,
-              top: 34,
-              width: 470,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(item.name,
-                      maxLines: 2,
+              left: 36,
+              bottom: 30,
+              width: 560,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 300),
+                child: Column(
+                  key: ValueKey('hero-text-${item.id}'),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (item.logo != null && item.logo!.isNotEmpty)
+                      Image.network(item.logo!,
+                          height: 84,
+                          width: 340,
+                          fit: BoxFit.contain,
+                          alignment: Alignment.bottomLeft,
+                          errorBuilder: (_, __, ___) => _tvHeroTitle(item))
+                    else
+                      _tvHeroTitle(item),
+                    const SizedBox(height: 12),
+                    Text(
+                      [
+                        if (item.rating != null)
+                          '★ ${item.rating!.toStringAsFixed(1)}',
+                        if (item.yearLabel.isNotEmpty) item.yearLabel,
+                        if (item.runtime != null && item.runtime!.isNotEmpty)
+                          item.runtime!,
+                        item.type == 'series' ? 'Series' : 'Movie',
+                        ...item.genres.take(3),
+                      ].join('   '),
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 36,
-                          height: 1.05,
-                          fontWeight: FontWeight.w900)),
-                  const SizedBox(height: 10),
-                  Text(
-                    [
-                      if (item.runtime != null && item.runtime!.isNotEmpty)
-                        item.runtime!,
-                      if (item.yearLabel.isNotEmpty) item.yearLabel,
-                      if (item.rating != null)
-                        '★ ${item.rating!.toStringAsFixed(1)}',
-                      item.type == 'series' ? 'Series' : 'Movie',
-                      ...item.genres.take(3),
-                    ].join('   '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 15,
-                        color: Colors.white.withValues(alpha: 0.85)),
-                  ),
-                  if ((item.description ?? '').isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Text(item.description!,
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 14.5,
-                            height: 1.4,
-                            color: Colors.white.withValues(alpha: 0.78))),
+                      style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white.withValues(alpha: 0.9)),
+                    ),
+                    if ((item.description ?? '').isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text(item.description!,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 15,
+                              height: 1.45,
+                              color: Colors.white.withValues(alpha: 0.8))),
+                    ],
+                    if (item.cast.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text(item.cast.take(3).join(', '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 14,
+                              color: Colors.white.withValues(alpha: 0.62))),
+                    ],
                   ],
-                  if (item.cast.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Text(item.cast.take(3).join(', '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 13.5,
-                            color: Colors.white.withValues(alpha: 0.6))),
-                  ],
-                ],
+                ),
               ),
             ),
           ]),
@@ -656,6 +713,15 @@ class _HomeScreenState extends State<HomeScreen> {
       },
     );
   }
+
+  Widget _tvHeroTitle(MetaItem item) => Text(item.name,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+          fontSize: 46,
+          height: 1.02,
+          fontWeight: FontWeight.w900,
+          shadows: [Shadow(color: Colors.black, blurRadius: 16)]));
 
   Widget _heroCarousel() {
     final size = MediaQuery.sizeOf(context);

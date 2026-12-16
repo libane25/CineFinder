@@ -370,14 +370,31 @@ class _DetailScreenState extends State<DetailScreen> {
             // No focusable back button on TV (remote Back exits);
             // it was one of the places D-pad focus jumped to.
             automaticallyImplyLeading: !_tv,
-            expandedHeight: TvController.instance.isTv ? 250 : 340,
+            expandedHeight: TvController.instance.isTv
+                ? (MediaQuery.sizeOf(context).height * 0.60)
+                    .clamp(380.0, 560.0)
+                : 340,
             pinned: true,
             backgroundColor: kBg.withValues(alpha: 0.85),
             surfaceTintColor: Colors.transparent,
             flexibleSpace: FlexibleSpaceBar(
               background: Stack(fit: StackFit.expand, children: [
-                PosterImage(
-                    url: item.backgroundLarge ?? item.posterLarge, radius: 0),
+                if (_tv)
+                  TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 1.06, end: 1.0),
+                    duration: const Duration(milliseconds: 700),
+                    curve: Curves.easeOut,
+                    builder: (_, scale, child) =>
+                        Transform.scale(scale: scale, child: child),
+                    child: PosterImage(
+                        url: item.backgroundLarge ?? item.posterLarge,
+                        radius: 0,
+                        maxCacheWidth: 1280),
+                  )
+                else
+                  PosterImage(
+                      url: item.backgroundLarge ?? item.posterLarge,
+                      radius: 0),
                 Container(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
@@ -392,16 +409,27 @@ class _DetailScreenState extends State<DetailScreen> {
                     ),
                   ),
                 ),
+                if (_tv)
+                  Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [Color(0xB307070F), Colors.transparent],
+                        stops: [0, 0.6],
+                      ),
+                    ),
+                  ),
                 Positioned(
-                  left: 18,
+                  left: _tv ? 36 : 18,
                   right: 18,
-                  bottom: 14,
+                  bottom: _tv ? 26 : 14,
                   child: item.logo != null && item.logo!.isNotEmpty
                       ? Align(
                           alignment: Alignment.bottomLeft,
                           child: Image.network(item.logo!,
-                              height: 72,
-                              width: 260,
+                              height: _tv ? 96 : 72,
+                              width: _tv ? 360 : 260,
                               fit: BoxFit.contain,
                               alignment: Alignment.bottomLeft,
                               errorBuilder: (_, __, ___) => _backdropTitle()),
@@ -420,8 +448,8 @@ class _DetailScreenState extends State<DetailScreen> {
 
   Widget _backdropTitle() => Text(item.name,
       maxLines: 2,
-      style: const TextStyle(
-          fontSize: 32,
+      style: TextStyle(
+          fontSize: _tv ? 46 : 32,
           fontWeight: FontWeight.w900,
           shadows: [Shadow(color: Colors.black, blurRadius: 12)]));
 
