@@ -11,6 +11,7 @@ import 'screens/live.dart';
 import 'screens/search.dart';
 import 'store.dart';
 import 'tv.dart';
+import 'update_check.dart';
 import 'widgets.dart';
 
 Future<void> main() async {
@@ -69,6 +70,21 @@ class _ShellState extends State<Shell> {
   // search, live, downloads, library, providers each loading data and
   // posters) — heavy on a 32-bit TV box. Only visited pages build.
   final _visited = <int>{0};
+
+  @override
+  void initState() {
+    super.initState();
+    // Update notifier (mobile + TV): one throttled GitHub check,
+    // dialog only when a newer release exists. TV focus returns
+    // to the rail afterwards.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      maybeShowUpdateDialog(context, onClosed: () {
+        if (mounted && TvController.instance.isTv) {
+          _railNodes[_index].requestFocus();
+        }
+      });
+    });
+  }
 
   @override
   void dispose() {

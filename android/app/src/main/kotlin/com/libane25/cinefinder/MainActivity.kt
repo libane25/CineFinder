@@ -134,6 +134,25 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(null)
                     }
+                    "openUrl" -> {
+                        // Update-notifier download link. Some TV boxes
+                        // have no browser: report false so Dart can
+                        // fall back to copying the link.
+                        val url = call.arguments as? String
+                        var opened = false
+                        if (!url.isNullOrEmpty()) {
+                            try {
+                                startActivity(Intent(
+                                    Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(url)
+                                ))
+                                opened = true
+                            } catch (_: Exception) {
+                                opened = false
+                            }
+                        }
+                        result.success(opened)
+                    }
                     "stopDownloadService" -> {
                         stopService(Intent(this, DownloadService::class.java))
                         result.success(null)
