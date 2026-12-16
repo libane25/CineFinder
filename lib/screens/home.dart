@@ -265,8 +265,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // Back to the top hero.
       if (_scrollController.hasClients) {
         _scrollController.animateTo(0,
-            duration: const Duration(milliseconds: 320),
-            curve: Curves.easeOut);
+            duration: const Duration(milliseconds: 320), curve: Curves.easeOut);
       }
       return true;
     }
@@ -276,7 +275,20 @@ class _HomeScreenState extends State<HomeScreen> {
     if (nodes.isEmpty) return true;
     // Continue cards are wider: map column proportionally-ish by
     // clamping; same index is close enough and predictable.
-    nodes[index.clamp(0, nodes.length - 1).clamp(0, 7)].requestFocus();
+    final node = nodes[index.clamp(0, nodes.length - 1).clamp(0, 7)];
+    node.requestFocus();
+    // Rows live in the bottom viewport under the fixed backdrop:
+    // bring the newly focused row to its top so the previous row
+    // hides above it and the big backdrop stays visible.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = node.context;
+      if (ctx != null && mounted) {
+        Scrollable.ensureVisible(ctx,
+            alignment: target == 0 ? 0.0 : 0.06,
+            duration: const Duration(milliseconds: 320),
+            curve: Curves.easeOut);
+      }
+    });
     return true;
   }
 
@@ -380,7 +392,24 @@ class _HomeScreenState extends State<HomeScreen> {
         SliverToBoxAdapter(child: SizedBox(height: tv ? 40 : 120)),
       ],
     );
-    if (tv) return scroll;
+    if (tv) {
+      // Stremio-TV board: backdrop + meta are FIXED on top, rows
+      // scroll in the clipped bottom viewport only. Going down hides
+      // the previous row above the viewport; the big background
+      // poster of the focused title always takes the top place.
+      final size = MediaQuery.sizeOf(context);
+      return Stack(children: [
+        if (_hero.isNotEmpty) Positioned.fill(child: _tvBackdrop()),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: size.height * 0.46,
+          bottom: 0,
+          child: scroll,
+        ),
+        if (_hero.isNotEmpty) _tvMetaOverlay(),
+      ]);
+    }
     return RefreshIndicator(onRefresh: _load, color: kAccent, child: scroll);
   }
 
@@ -414,27 +443,26 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (_hero.isNotEmpty)
-        TvController.instance.isTv ? _tvHero() : _heroCarousel(),
-      SizedBox(height: TvController.instance.isTv ? 6 : 16),
+      if (_hero.isNotEmpty && !TvController.instance.isTv) _heroCarousel(),
+      SizedBox(height: TvController.instance.isTv ? 2 : 16),
       if (!TvController.instance.isTv)
-      SizedBox(
-        height: 40,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          cacheExtent: TvController.instance.isTv ? 360 : 700,
-          padding: EdgeInsets.symmetric(
-              horizontal: TvController.instance.isTv ? 24 : 18),
-          itemCount: filters.length,
-          separatorBuilder: (_, __) => const SizedBox(width: 8),
-          itemBuilder: (_, i) => ChoiceChip(
-            label: Text(filters[i]),
-            selected: _filter == filters[i],
-            onSelected: (_) => _setFilter(filters[i]),
-            showCheckmark: false,
+        SizedBox(
+          height: 40,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            cacheExtent: TvController.instance.isTv ? 360 : 700,
+            padding: EdgeInsets.symmetric(
+                horizontal: TvController.instance.isTv ? 24 : 18),
+            itemCount: filters.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, i) => ChoiceChip(
+              label: Text(filters[i]),
+              selected: _filter == filters[i],
+              onSelected: (_) => _setFilter(filters[i]),
+              showCheckmark: false,
+            ),
           ),
         ),
-      ),
       if (_genreLoading)
         const Padding(
           padding: EdgeInsets.all(48),
@@ -558,9 +586,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   width: TvController.instance.isTv ? 232 : 240,
                   child: TvFocusable(
                     radius: 20,
-                    focusNode: TvController.instance.isTv
-                        ? _continueNodes[i]
-                        : null,
+                    focusNode:
+                        TvController.instance.isTv ? _continueNodes[i] : null,
                     onFocus: () => _heroFollow(MetaItem(
                         id: e.id,
                         type: e.type,
@@ -675,130 +702,129 @@ class _HomeScreenState extends State<HomeScreen> {
   /// description on the left, follows the focused poster. No buttons:
   /// OK on a poster opens it, and nothing steals focus between the
   /// rail and the rows. Only this widget rebuilds on focus change.
-  Widget _tvHero() {
+  MetaItem _tvHeroItem(MetaItem? focused) =>
+      (focused != null && (!kKidsMode || isIslamicKidsTitle(focused.name)))
+          ? focused
+          : _hero.first;
+
+  /// Fixed full-screen backdrop behind the TV board. Crossfades as
+  /// D-pad focus moves; never scrolls away.
+  Widget _tvBackdrop() {
     return ValueListenableBuilder<MetaItem?>(
       valueListenable: _focusedItem,
       builder: (context, focused, _) {
-        // Kids TV: big hero poster stays on Islamic Kids titles —
-        // focusing another row does not swap the hero to it.
-        final item = (focused != null &&
-                (!kKidsMode || isIslamicKidsTitle(focused.name)))
-            ? focused
-            : _hero.first;
-        final size = MediaQuery.sizeOf(context);
-        final height = (size.height * 0.52).clamp(340.0, 470.0);
-        return SizedBox(
-          height: height,
-          child: Stack(fit: StackFit.expand, children: [
-            // Full-bleed cinematic backdrop, crossfading + slow zoom
-            // as D-pad focus moves (Stremio TV hero). RepaintBoundary
-            // keeps rows below out of the repaint.
-            RepaintBoundary(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 450),
-                switchInCurve: Curves.easeOut,
-                switchOutCurve: Curves.easeIn,
-                transitionBuilder: (child, animation) => FadeTransition(
-                  opacity: animation,
-                  child: ScaleTransition(
-                    scale: Tween<double>(begin: 1.045, end: 1.0)
-                        .animate(animation),
-                    child: child,
-                  ),
-                ),
-                child: SizedBox.expand(
-                  key: ValueKey(item.id),
-                  child: PosterImage(
-                      url: item.backgroundLarge ?? item.posterLarge,
-                      radius: 0,
-                      maxCacheWidth: 1280),
+        final item = _tvHeroItem(focused);
+        return Stack(fit: StackFit.expand, children: [
+          RepaintBoundary(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 450),
+              switchInCurve: Curves.easeOut,
+              switchOutCurve: Curves.easeIn,
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale:
+                      Tween<double>(begin: 1.045, end: 1.0).animate(animation),
+                  child: child,
                 ),
               ),
-            ),
-            Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  colors: [kBg, Color(0xCC07070F), Colors.transparent],
-                  stops: [0, 0.38, 0.75],
-                ),
+              child: SizedBox.expand(
+                key: ValueKey(item.id),
+                child: PosterImage(
+                    url: item.backgroundLarge ?? item.posterLarge,
+                    radius: 0,
+                    maxCacheWidth: 1280),
               ),
             ),
-            Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.transparent, kBg],
-                  stops: [0.55, 1],
-                ),
+          ),
+          Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [kBg, Color(0xB307070F), Colors.transparent],
+                stops: [0, 0.36, 0.72],
               ),
             ),
-            Positioned(
-              left: 36,
-              bottom: 30,
-              width: 560,
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
-                child: Column(
-                  key: ValueKey('hero-text-${item.id}'),
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (item.logo != null && item.logo!.isNotEmpty)
-                      Image.network(item.logo!,
-                          height: 84,
-                          width: 340,
-                          fit: BoxFit.contain,
-                          alignment: Alignment.bottomLeft,
-                          errorBuilder: (_, __, ___) => _tvHeroTitle(item))
-                    else
-                      _tvHeroTitle(item),
-                    const SizedBox(height: 12),
-                    Text(
-                      [
-                        if (item.rating != null)
-                          '★ ${item.rating!.toStringAsFixed(1)}',
-                        if (item.yearLabel.isNotEmpty) item.yearLabel,
-                        if (item.runtime != null && item.runtime!.isNotEmpty)
-                          item.runtime!,
-                        item.type == 'series' ? 'Series' : 'Movie',
-                        ...item.genres.take(3),
-                      ].join('   '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white.withValues(alpha: 0.9)),
-                    ),
-                    if ((item.description ?? '').isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Text(item.description!,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 15,
-                              height: 1.45,
-                              color: Colors.white.withValues(alpha: 0.8))),
-                    ],
-                    if (item.cast.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Text(item.cast.take(3).join(', '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.white.withValues(alpha: 0.62))),
-                    ],
-                  ],
-                ),
+          ),
+          Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.transparent, Color(0xE607070F), kBg],
+                stops: [0.34, 0.62, 1],
               ),
             ),
-          ]),
-        );
+          ),
+        ]);
       },
+    );
+  }
+
+  /// Title/meta/description over the fixed backdrop, above the
+  /// clipped rows viewport. Display only, never a focus stop.
+  Widget _tvMetaOverlay() {
+    final size = MediaQuery.sizeOf(context);
+    return Positioned(
+      left: 36,
+      bottom: size.height * 0.54 + 14,
+      width: 560,
+      child: IgnorePointer(
+        child: ValueListenableBuilder<MetaItem?>(
+          valueListenable: _focusedItem,
+          builder: (context, focused, _) {
+            final item = _tvHeroItem(focused);
+            return AnimatedSwitcher(
+              duration: const Duration(milliseconds: 300),
+              child: Column(
+                key: ValueKey('hero-text-${item.id}'),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (item.logo != null && item.logo!.isNotEmpty)
+                    Image.network(item.logo!,
+                        height: 64,
+                        width: 320,
+                        fit: BoxFit.contain,
+                        alignment: Alignment.bottomLeft,
+                        errorBuilder: (_, __, ___) => _tvHeroTitle(item))
+                  else
+                    _tvHeroTitle(item),
+                  const SizedBox(height: 10),
+                  Text(
+                    [
+                      if (item.rating != null)
+                        '★ ${item.rating!.toStringAsFixed(1)}',
+                      if (item.yearLabel.isNotEmpty) item.yearLabel,
+                      if (item.runtime != null && item.runtime!.isNotEmpty)
+                        item.runtime!,
+                      item.type == 'series' ? 'Series' : 'Movie',
+                      ...item.genres.take(3),
+                    ].join('   '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white.withValues(alpha: 0.9)),
+                  ),
+                  if ((item.description ?? '').isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(item.description!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 14,
+                            height: 1.4,
+                            color: Colors.white.withValues(alpha: 0.8))),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 
@@ -806,7 +832,7 @@ class _HomeScreenState extends State<HomeScreen> {
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
       style: const TextStyle(
-          fontSize: 46,
+          fontSize: 40,
           height: 1.02,
           fontWeight: FontWeight.w900,
           shadows: [Shadow(color: Colors.black, blurRadius: 16)]));
