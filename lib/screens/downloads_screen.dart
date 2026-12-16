@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../downloads.dart';
+import '../tv.dart';
 import '../widgets.dart';
 import 'player.dart';
 
@@ -11,9 +12,10 @@ class DownloadsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tv = TvController.instance.isTv;
     return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: glassAppBar(context, 'Downloads'),
+      extendBodyBehindAppBar: !tv,
+      appBar: tv ? null : glassAppBar(context, 'Downloads'),
       body: AnimatedBuilder(
         animation: DownloadManager.instance,
         builder: (context, _) {
@@ -24,11 +26,23 @@ class DownloadsScreen extends StatelessWidget {
               completed.fold<int>(0, (sum, t) => sum + t.received);
           return ListView(
             cacheExtent: 800,
-            padding: EdgeInsets.fromLTRB(
-                18, MediaQuery.of(context).padding.top + 84, 18, 120),
+            clipBehavior: Clip.none,
+            padding: EdgeInsets.fromLTRB(tv ? 36 : 18,
+                tv ? 18 : MediaQuery.of(context).padding.top + 84,
+                tv ? 36 : 18, tv ? 40 : 120),
             children: [
+              if (tv)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text('Downloads',
+                      style: TextStyle(
+                          fontSize: 26, fontWeight: FontWeight.w900)),
+                ),
+              // Storage bar on top, compact on TV.
               Glass(
-                padding: const EdgeInsets.all(18),
+                radius: tv ? 999 : 28,
+                padding: EdgeInsets.symmetric(
+                    horizontal: tv ? 18 : 18, vertical: tv ? 8 : 18),
                 child: Row(children: [
                   const Icon(Icons.storage_outlined, color: kAccent),
                   const SizedBox(width: 12),

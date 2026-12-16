@@ -257,10 +257,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _heroFollow(MetaItem m) {
     if (!TvController.instance.isTv || _focusedItem.value?.id == m.id) return;
+    // Immediate follow (was 90ms debounce + precache + 500ms fade,
+    // which read as ~2s lag). SmoothBackdrop still waits for decode
+    // before crossfading, so there is no flash.
     _heroFocusTimer?.cancel();
-    _heroFocusTimer = Timer(const Duration(milliseconds: 90), () {
-      if (mounted) _focusedItem.value = m;
-    });
+    _focusedItem.value = m;
   }
 
   double? _centerX(FocusNode node) {
@@ -374,8 +375,8 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.push(
       context,
       PageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 420),
-        reverseTransitionDuration: const Duration(milliseconds: 260),
+        transitionDuration: const Duration(milliseconds: 300),
+        reverseTransitionDuration: const Duration(milliseconds: 200),
         pageBuilder: (_, __, ___) => DetailScreen(item: item),
         transitionsBuilder: (_, animation, __, child) => FadeTransition(
           opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
@@ -644,8 +645,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
           ),
           SizedBox(
-            height: TvController.instance.isTv ? 158 : 168,
+            height: TvController.instance.isTv ? 172 : 168,
             child: ListView.separated(
+              clipBehavior: Clip.none,
               controller: TvController.instance.isTv ? _continueScroll : null,
               scrollDirection: Axis.horizontal,
               cacheExtent: TvController.instance.isTv ? 360 : 700,

@@ -457,7 +457,8 @@ class _DetailScreenState extends State<DetailScreen> {
         label: Text(label, style: const TextStyle(fontSize: 12.5)),
         visualDensity: VisualDensity.compact,
         backgroundColor: Colors.white.withValues(alpha: 0.08),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+        side: BorderSide(
+            color: _tv ? Colors.transparent : Colors.white.withValues(alpha: 0.14)),
       );
 
   Widget _peopleRow(String label, List<String> people) {
@@ -526,9 +527,12 @@ class _DetailScreenState extends State<DetailScreen> {
               padding: const EdgeInsets.fromLTRB(48, 22, 48, 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.end,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const SizedBox(height: 2),
+                  Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                  const SizedBox(height: 6),
                   if (item.logo != null && item.logo!.isNotEmpty)
                     Image.network(item.logo!,
                         height: 46,
@@ -640,6 +644,10 @@ class _DetailScreenState extends State<DetailScreen> {
                       ),
                     ),
                   ]),
+                      ]),
+                  Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                   if (_loadingMeta)
                     const Padding(
                       padding: EdgeInsets.only(top: 16),
@@ -649,6 +657,7 @@ class _DetailScreenState extends State<DetailScreen> {
                     _episodesSection(),
                   const SizedBox(height: 10),
                   _streamsSection(),
+                      ]),
                 ],
               ),
             ),
@@ -686,7 +695,10 @@ class _DetailScreenState extends State<DetailScreen> {
           decoration: BoxDecoration(
             color: const Color(0xD9121220),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+            border: Border.all(
+                color: _tv
+                    ? Colors.transparent
+                    : Colors.white.withValues(alpha: 0.14)),
           ),
           child: Row(children: [
             Expanded(
@@ -886,7 +898,7 @@ class _DetailScreenState extends State<DetailScreen> {
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
           padding: _tv
-              ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 4)
               : null,
           itemCount: seasons.length,
           separatorBuilder: (_, __) => const SizedBox(width: 8),
@@ -911,11 +923,11 @@ class _DetailScreenState extends State<DetailScreen> {
       SizedBox(height: _tv ? 5 : 8),
       if (_tv)
         SizedBox(
-          height: 62,
+          height: 70,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             cacheExtent: 700,
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             itemCount: episodes.length,
             separatorBuilder: (_, __) => const SizedBox(width: 10),
             itemBuilder: (_, ei) => SizedBox(
@@ -943,8 +955,10 @@ class _DetailScreenState extends State<DetailScreen> {
                         ? kAccent.withValues(alpha: 0.35)
                         : const Color(0xD9121220),
                     borderRadius: BorderRadius.circular(14),
-                    border:
-                        Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                    border: Border.all(
+                        color: _tv
+                            ? Colors.transparent
+                            : Colors.white.withValues(alpha: 0.14)),
                   ),
                   child: Row(children: [
                     PosterImage(
@@ -1099,7 +1113,7 @@ class _DetailScreenState extends State<DetailScreen> {
               child: ListView(
                   scrollDirection: Axis.horizontal,
                   padding: _tv
-                      ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
+                      ? const EdgeInsets.symmetric(horizontal: 12, vertical: 4)
                       : null,
                   children: [
                     _tvStop(
@@ -1146,7 +1160,7 @@ class _DetailScreenState extends State<DetailScreen> {
               child: ListView(
                   scrollDirection: Axis.horizontal,
                   padding: _tv
-                      ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
+                      ? const EdgeInsets.symmetric(horizontal: 12, vertical: 4)
                       : null,
                   children: [
                     _tvStop(
@@ -1274,11 +1288,12 @@ class _DetailScreenState extends State<DetailScreen> {
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.65)))
           else if (_tv)
             SizedBox(
-              height: 122,
+              height: 134,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
+                clipBehavior: Clip.none,
                 cacheExtent: 700,
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 itemCount: visibleStreams.length,
                 separatorBuilder: (_, __) => const SizedBox(width: 12),
                 itemBuilder: (_, i) => _streamCard(visibleStreams[i], i),

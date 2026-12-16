@@ -19,15 +19,18 @@ ButtonStyle _tvFocusStyle() => ButtonStyle(
           s.contains(WidgetState.focused)
               ? Colors.white.withValues(alpha: 0.22)
               : null),
-      side: WidgetStateProperty.resolveWith((s) =>
-          s.contains(WidgetState.focused)
-              ? const BorderSide(color: Colors.white, width: 2.5)
-              : null),
+      // No border at all on TV: glass fill + glow only.
+      side: WidgetStateProperty.all(BorderSide.none),
+      shadowColor: WidgetStateProperty.resolveWith((s) =>
+          s.contains(WidgetState.focused) ? kAccent : null),
+      elevation: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.focused) ? 10 : 0),
       shape: WidgetStateProperty.all(
           RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
     );
 
 ThemeData cineTheme() {
+  final tv = TvController.instance.isTv;
   final scheme = ColorScheme.fromSeed(
     seedColor: kAccent,
     brightness: Brightness.dark,
@@ -47,7 +50,8 @@ ThemeData cineTheme() {
     ),
     chipTheme: ChipThemeData(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-      side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+      side: BorderSide(
+          color: tv ? Colors.transparent : Colors.white.withValues(alpha: 0.14)),
       backgroundColor: Colors.white.withValues(alpha: 0.06),
       selectedColor: kAccent.withValues(alpha: 0.85),
       labelStyle: const TextStyle(fontWeight: FontWeight.w600),
@@ -66,15 +70,17 @@ ThemeData cineTheme() {
       fillColor: Colors.white.withValues(alpha: 0.07),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(28),
-        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+        borderSide: BorderSide(
+            color: tv ? Colors.transparent : Colors.white.withValues(alpha: 0.12)),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(28),
-        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+        borderSide: BorderSide(
+            color: tv ? Colors.transparent : Colors.white.withValues(alpha: 0.12)),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(28),
-        borderSide: const BorderSide(color: kAccent),
+        borderSide: BorderSide(color: tv ? Colors.transparent : kAccent),
       ),
     ),
     // TV: D-pad focus must be unmistakable on every Material control
@@ -82,7 +88,7 @@ ThemeData cineTheme() {
     // White, not accent-blue: the blue focus wash/lines around
     // posters and buttons read as a glitch on TV.
     focusColor: TvController.instance.isTv
-        ? Colors.white.withValues(alpha: 0.28)
+        ? kAccent.withValues(alpha: 0.30)
         : kAccent.withValues(alpha: 0.35),
     // Material buttons/chips get an unmistakable white focus ring.
     textButtonTheme: TvController.instance.isTv
@@ -156,8 +162,11 @@ class Glass extends StatelessWidget {
         padding: padding,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(radius),
+          // No white border anywhere on TV; glass gradient only.
           border: Border.all(
-              color: Colors.white.withValues(alpha: dense ? 0.22 : 0.18)),
+              color: TvController.instance.isTv
+                  ? Colors.transparent
+                  : Colors.white.withValues(alpha: dense ? 0.22 : 0.18)),
           boxShadow: dense
               ? [
                   BoxShadow(
@@ -210,9 +219,12 @@ PreferredSizeWidget glassAppBar(BuildContext context, String title,
             kBg.withValues(alpha: 0.78),
           ],
         ),
-        border: Border(
-          bottom: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
-        ),
+        border: TvController.instance.isTv
+            ? null
+            : Border(
+                bottom:
+                    BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+              ),
       ),
     ),
   );
@@ -319,7 +331,7 @@ class _TvFocusableState extends State<TvFocusable> {
         // not the whole row/page behind it.
         child: RepaintBoundary(
           child: AnimatedScale(
-            scale: tv && _focused ? 1.06 : 1.0,
+            scale: tv && _focused ? 1.07 : 1.0,
             duration: Duration(milliseconds: tv ? 160 : 180),
             curve: Curves.easeOut,
             child: AnimatedContainer(
@@ -330,17 +342,25 @@ class _TvFocusableState extends State<TvFocusable> {
                 // lines around posters). Focus = scale + soft white
                 // halo fill behind the card, Stremio-style, still
                 // zero blur/offscreen cost.
-                color: tv && _focused
-                    ? Colors.white.withValues(alpha: 0.28)
-                    : Colors.transparent,
-                border: tv && _focused
-                    ? Border.all(color: Colors.white, width: 3)
+                // Glass selection only: translucent fill + accent
+                // glow + scale. No white border anywhere on TV.
+                gradient: tv && _focused
+                    ? LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Colors.white.withValues(alpha: 0.22),
+                          kAccent.withValues(alpha: 0.28),
+                          Colors.white.withValues(alpha: 0.08),
+                        ],
+                      )
                     : null,
+                color: tv && _focused ? null : Colors.transparent,
                 boxShadow: tv && _focused
                     ? [
                         BoxShadow(
-                            color: Colors.white.withValues(alpha: 0.35),
-                            blurRadius: 18,
+                            color: kAccent.withValues(alpha: 0.55),
+                            blurRadius: 22,
                             spreadRadius: 2)
                       ]
                     : null,
@@ -442,11 +462,11 @@ class _SmoothBackdropState extends State<SmoothBackdrop> {
     if (url == _shown || url == _incoming) return;
     _incoming = url;
     _incomingReady = false;
-    precacheImage(CachedNetworkImageProvider(url, maxWidth: 1280), context)
+    precacheImage(CachedNetworkImageProvider(url, maxWidth: 960), context)
         .then((_) {
       if (!mounted || _incoming != url) return;
       setState(() => _incomingReady = true);
-      Future.delayed(const Duration(milliseconds: 560), () {
+      Future.delayed(const Duration(milliseconds: 300), () {
         if (mounted && _incoming == url) {
           setState(() {
             _shown = url;
@@ -461,7 +481,7 @@ class _SmoothBackdropState extends State<SmoothBackdrop> {
   Widget _layer(String url) => CachedNetworkImage(
         imageUrl: url,
         fit: BoxFit.cover,
-        memCacheWidth: 1280,
+        memCacheWidth: 960,
         fadeInDuration: Duration.zero,
         placeholder: (_, __) => const ColoredBox(color: kBg),
         errorWidget: (_, __, ___) => const ColoredBox(color: kBg),
@@ -477,7 +497,7 @@ class _SmoothBackdropState extends State<SmoothBackdrop> {
           Positioned.fill(
             child: AnimatedOpacity(
               opacity: _incomingReady ? 1 : 0,
-              duration: const Duration(milliseconds: 500),
+              duration: const Duration(milliseconds: 260),
               curve: Curves.easeOut,
               child: _layer(_incoming!),
             ),
@@ -710,8 +730,9 @@ class _SectionRowState extends State<SectionRow> {
           ]),
         ),
         SizedBox(
-          height: cardWidth * 1.5 + (tv ? 42 : 64),
+          height: cardWidth * 1.5 + (tv ? 58 : 64),
           child: ListView.separated(
+            clipBehavior: Clip.none,
             controller: tv ? _hScroll : null,
             scrollDirection: Axis.horizontal,
             cacheExtent: tv ? 360 : null,
@@ -954,7 +975,7 @@ class TvTextField extends StatelessWidget {
         decoration: BoxDecoration(
           color: Colors.white.withValues(alpha: 0.07),
           borderRadius: BorderRadius.circular(28),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          border: Border.all(color: Colors.transparent),
         ),
         child: Row(children: [
           Icon(prefixIcon, color: Colors.white70),

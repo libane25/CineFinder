@@ -52,6 +52,7 @@ class _SearchScreenState extends State<SearchScreen> {
   int _gen = 0;
   bool _searched = false;
   String? _error;
+  MetaItem? _focused;
 
   @override
   void dispose() {
@@ -111,13 +112,23 @@ class _SearchScreenState extends State<SearchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: glassAppBar(context, 'Search'),
-      body: Column(children: [
-        SizedBox(height: MediaQuery.of(context).padding.top + 72),
+    final tv = TvController.instance.isTv;
+    final backdropItem = _focused ?? _results.firstOrNull;
+    final content = Column(children: [
+        SizedBox(
+            height: tv ? 18 : MediaQuery.of(context).padding.top + 72),
+        if (tv)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(36, 0, 36, 12),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text('Search',
+                  style:
+                      TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+            ),
+          ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18),
+          padding: EdgeInsets.symmetric(horizontal: tv ? 36 : 18),
           child: TvTextField(
             controller: _controller,
             onChanged: _onChanged,
@@ -138,13 +149,19 @@ class _SearchScreenState extends State<SearchScreen> {
             scrollDirection: Axis.horizontal,
             cacheExtent: 700,
             padding: EdgeInsets.symmetric(
-                horizontal: TvController.instance.isTv ? 28 : 18),
+                horizontal: tv ? 36 : 18),
             itemCount: _genres.length,
             separatorBuilder: (_, __) => const SizedBox(width: 8),
             itemBuilder: (_, i) => ChoiceChip(
               label: Text(_genres[i]),
               selected: _genre == _genres[i],
               showCheckmark: false,
+              // Glass chips on TV, no white border.
+              side: tv ? BorderSide.none : null,
+              backgroundColor:
+                  tv ? Colors.white.withValues(alpha: 0.10) : null,
+              selectedColor:
+                  tv ? kAccent.withValues(alpha: 0.55) : null,
               onSelected: (_) {
                 setState(() => _genre = _genres[i]);
                 _run();
@@ -179,11 +196,9 @@ class _SearchScreenState extends State<SearchScreen> {
                             )
                   : GridView.builder(
                       cacheExtent: 900,
+                      clipBehavior: Clip.none,
                       padding: EdgeInsets.fromLTRB(
-                          TvController.instance.isTv ? 28 : 18,
-                          18,
-                          TvController.instance.isTv ? 28 : 18,
-                          TvController.instance.isTv ? 40 : 120),
+                          tv ? 36 : 18, 18, tv ? 36 : 18, tv ? 40 : 120),
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: TvController.instance.isTv ? 7 : 3,
                         mainAxisSpacing: 16,
@@ -194,6 +209,9 @@ class _SearchScreenState extends State<SearchScreen> {
                       itemBuilder: (_, i) => PosterCard(
                         item: _results[i],
                         width: double.infinity,
+                        onFocus: tv
+                            ? () => setState(() => _focused = _results[i])
+                            : null,
                         onTap: () => Navigator.push(
                           context,
                           MaterialPageRoute(
@@ -202,7 +220,33 @@ class _SearchScreenState extends State<SearchScreen> {
                       ),
                     ),
         ),
-      ]),
+      ]);
+    return Scaffold(
+      extendBodyBehindAppBar: !tv,
+      appBar: tv ? null : glassAppBar(context, 'Search'),
+      body: tv && backdropItem != null
+          ? Stack(fit: StackFit.expand, children: [
+              SmoothBackdrop(
+                  url: backdropItem.backgroundLarge ??
+                      backdropItem.posterLarge),
+              Container(color: Colors.black.withValues(alpha: 0.30)),
+              Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0x9907070F),
+                      Color(0xCC07070F),
+                      Color(0xF207070F)
+                    ],
+                    stops: [0, 0.5, 1],
+                  ),
+                ),
+              ),
+              content,
+            ])
+          : content,
     );
   }
 }

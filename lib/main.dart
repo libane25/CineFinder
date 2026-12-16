@@ -236,10 +236,9 @@ class _ShellState extends State<Shell> {
     return Container(
       width: 84,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      // No white rail border: glass tint only.
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.04),
-        border: Border(
-            right: BorderSide(color: Colors.white.withValues(alpha: 0.08))),
       ),
       child: Column(children: [
         Container(

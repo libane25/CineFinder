@@ -14,8 +14,14 @@ import '../widgets.dart';
 import 'detail.dart';
 import 'player.dart';
 
-class LibraryScreen extends StatelessWidget {
+class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key});
+  @override
+  State<LibraryScreen> createState() => _LibraryScreenState();
+}
+
+class _LibraryScreenState extends State<LibraryScreen> {
+  MetaItem? _focused;
 
   Future<void> _playLocalFile(BuildContext context) async {
     try {
@@ -35,44 +41,98 @@ class LibraryScreen extends StatelessWidget {
     }
   }
 
+  void _open(MetaItem m) => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => DetailScreen(item: m)),
+      );
+
   @override
   Widget build(BuildContext context) {
+    final tv = TvController.instance.isTv;
     return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: glassAppBar(context, 'Library', actions: [
-        IconButton(
-          icon: const Icon(Icons.settings_outlined),
-          tooltip: 'Settings',
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const SettingsScreen()),
-          ),
-        ),
-      ]),
+      extendBodyBehindAppBar: !tv,
+      appBar: tv
+          ? null
+          : glassAppBar(context, 'Library', actions: [
+              IconButton(
+                icon: const Icon(Icons.settings_outlined),
+                tooltip: 'Settings',
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                ),
+              ),
+            ]),
       body: AnimatedBuilder(
         animation: Store.instance,
         builder: (context, _) {
           final store = Store.instance;
-          return ListView(
+          final continueItems = [
+            for (final e in store.continueWatching)
+              MetaItem(
+                  id: e.id,
+                  type: e.type,
+                  name: e.name,
+                  poster: e.poster,
+                  background: e.background),
+          ];
+          final first = store.history.firstOrNull ??
+              continueItems.firstOrNull ??
+              store.myList.firstOrNull;
+          final backdropItem = _focused ?? first;
+          final list = ListView(
             cacheExtent: 800,
+            clipBehavior: Clip.none,
             padding: EdgeInsets.fromLTRB(
                 0,
-                MediaQuery.of(context).padding.top + 84,
+                tv ? 18 : MediaQuery.of(context).padding.top + 84,
                 0,
-                TvController.instance.isTv ? 40 : 120),
+                tv ? 40 : 120),
             children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                child: Row(children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: () => _playLocalFile(context),
-                      icon: const Icon(Icons.folder_open_outlined),
-                      label: const Text('Play local file'),
+              if (tv)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(36, 0, 28, 4),
+                  child: Row(children: [
+                    const Text('Library',
+                        style: TextStyle(
+                            fontSize: 26, fontWeight: FontWeight.w900)),
+                    const SizedBox(width: 18),
+                    // Compact glass, not a huge blue bar.
+                    Glass(
+                      radius: 999,
+                      child: TextButton.icon(
+                        onPressed: () => _playLocalFile(context),
+                        icon: const Icon(Icons.folder_open_outlined,
+                            color: Colors.white, size: 18),
+                        label: const Text('Play local file',
+                            style: TextStyle(color: Colors.white)),
+                      ),
                     ),
-                  ),
-                ]),
-              ),
+                    const Spacer(),
+                    IconButton(
+                      icon: const Icon(Icons.settings_outlined),
+                      tooltip: 'Settings',
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const SettingsScreen()),
+                      ),
+                    ),
+                  ]),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Row(children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () => _playLocalFile(context),
+                        icon: const Icon(Icons.folder_open_outlined),
+                        label: const Text('Play local file'),
+                      ),
+                    ),
+                  ]),
+                ),
               if (store.myList.isEmpty &&
                   store.history.isEmpty &&
                   store.continueWatching.isEmpty)
@@ -88,37 +148,66 @@ class LibraryScreen extends StatelessWidget {
               SectionRow(
                 title: 'Recently Viewed',
                 items: store.history,
-                onTap: (m) => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => DetailScreen(item: m)),
-                ),
+                onTap: _open,
+                onFocusItem: tv
+                    ? (m) => setState(() => _focused = m)
+                    : null,
               ),
               SectionRow(
                 title: 'Continue Watching',
-                items: [
-                  for (final e in store.continueWatching)
-                    MetaItem(
-                        id: e.id,
-                        type: e.type,
-                        name: e.name,
-                        poster: e.poster,
-                        background: e.background),
-                ],
-                onTap: (m) => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => DetailScreen(item: m)),
-                ),
+                items: continueItems,
+                onTap: _open,
+                onFocusItem: tv
+                    ? (m) => setState(() => _focused = m)
+                    : null,
               ),
               SectionRow(
                 title: 'My List',
                 items: store.myList,
-                onTap: (m) => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => DetailScreen(item: m)),
-                ),
+                onTap: _open,
+                onFocusItem: tv
+                    ? (m) => setState(() => _focused = m)
+                    : null,
               ),
             ],
           );
+          if (!tv || backdropItem == null) return list;
+          // TV: backdrop like Home, follows the focused film.
+          return Stack(fit: StackFit.expand, children: [
+            SmoothBackdrop(
+                url: backdropItem.backgroundLarge ??
+                    backdropItem.posterLarge),
+            Container(color: Colors.black.withValues(alpha: 0.22)),
+            Container(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [
+                    Color(0xF207070F),
+                    Color(0x8C07070F),
+                    Colors.transparent
+                  ],
+                  stops: [0, 0.55, 0.95],
+                ),
+              ),
+            ),
+            Container(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0x6607070F),
+                    Color(0xB307070F),
+                    Color(0xF207070F)
+                  ],
+                  stops: [0, 0.55, 1],
+                ),
+              ),
+            ),
+            list,
+          ]);
         },
       ),
     );
@@ -552,10 +641,13 @@ class _ProvidersScreenState extends State<ProvidersScreen> {
           final providers = Store.instance.providers;
           return ListView(
             cacheExtent: 800,
+            clipBehavior: Clip.none,
             padding: EdgeInsets.fromLTRB(
-                TvController.instance.isTv ? 28 : 18,
-                MediaQuery.of(context).padding.top + 84,
-                TvController.instance.isTv ? 28 : 18,
+                TvController.instance.isTv ? 36 : 18,
+                TvController.instance.isTv
+                    ? 92
+                    : MediaQuery.of(context).padding.top + 84,
+                TvController.instance.isTv ? 36 : 18,
                 60),
             children: [
               Text(
@@ -638,8 +730,12 @@ class _ProvidersScreenState extends State<ProvidersScreen> {
                     onSubmitted: _add,
                   ),
                 ),
-                const SizedBox(width: 10),
+                // Wide gap: focused field scales up (glass selection)
+                // and must not overlap the Add button.
+                const SizedBox(width: 22),
                 FilledButton(
+                  style: FilledButton.styleFrom(
+                      minimumSize: const Size(96, 56)),
                   onPressed: _busy ? null : () => _add(_controller.text),
                   child: _busy
                       ? const SizedBox(
