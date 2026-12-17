@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -70,6 +72,7 @@ class _ShellState extends State<Shell> {
   // search, live, downloads, library, providers each loading data and
   // posters) — heavy on a 32-bit TV box. Only visited pages build.
   final _visited = <int>{0};
+  Timer? _updateTimer;
 
   @override
   void initState() {
@@ -77,7 +80,8 @@ class _ShellState extends State<Shell> {
     // Update notifier (mobile + TV): one throttled GitHub check,
     // dialog only when a newer release exists. TV focus returns
     // to the rail afterwards.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    _updateTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
       maybeShowUpdateDialog(context, onClosed: () {
         if (mounted && TvController.instance.isTv) {
           _railNodes[_index].requestFocus();
@@ -88,6 +92,7 @@ class _ShellState extends State<Shell> {
 
   @override
   void dispose() {
+    _updateTimer?.cancel();
     for (final n in _railNodes) {
       n.dispose();
     }

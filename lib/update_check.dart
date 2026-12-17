@@ -136,10 +136,9 @@ Future<void> _openDownload(BuildContext context, UpdateInfo info) async {
   }
 }
 
-/// Call once after the shell mounts; delays so home/focus settle first.
+/// Call once after the shell mounts (shell delays so home/focus settle).
 Future<void> maybeShowUpdateDialog(BuildContext context,
     {VoidCallback? onClosed}) async {
-  await Future<void>.delayed(const Duration(seconds: 3));
   final info = await checkForUpdate();
   if (info == null || !context.mounted) return;
   final tv = TvController.instance.isTv;
