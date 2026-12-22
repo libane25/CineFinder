@@ -145,7 +145,7 @@ class CastManager(
                 castContext()
                 val themed = ContextThemeWrapper(
                     activity,
-                    androidx.appcompat.R.style.Theme_AppCompat_Dialog_Alert
+                    R.style.CastPickerTheme
                 )
                 val selector = MediaRouteSelector.Builder()
                     .addControlCategory(
