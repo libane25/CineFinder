@@ -24,6 +24,88 @@ class DetailScreen extends StatefulWidget {
   State<DetailScreen> createState() => _DetailScreenState();
 }
 
+/// Mobile episode row, identical on Android and iOS: filled Play
+/// button in front (left, before the thumbnail), then thumbnail,
+/// title/overview, expand chevron. Tapping the row (not Play)
+/// expands Sources directly under this episode.
+class MobileEpisodeRow extends StatelessWidget {
+  final Episode episode;
+  final bool selected;
+  final bool expanded;
+  final bool playLoading;
+  final VoidCallback onTap;
+  final VoidCallback onPlay;
+  const MobileEpisodeRow({
+    super.key,
+    required this.episode,
+    required this.selected,
+    required this.expanded,
+    required this.playLoading,
+    required this.onTap,
+    required this.onPlay,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 5),
+      color: selected ? kAccent.withValues(alpha: 0.28) : null,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(children: [
+            IconButton.filled(
+              key: ValueKey('episode-play-${episode.id}'),
+              tooltip: 'Play · device resolution',
+              onPressed: playLoading ? null : onPlay,
+              icon: playLoading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2.5, color: Colors.white))
+                  : const Icon(Icons.play_arrow_rounded),
+              style: IconButton.styleFrom(
+                  backgroundColor: kAccent, foregroundColor: Colors.white),
+            ),
+            const SizedBox(width: 10),
+            PosterImage(
+                key: ValueKey('episode-thumb-${episode.id}'),
+                url: episode.thumbnail,
+                width: 80,
+                height: 56,
+                radius: 12),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${episode.number}. ${episode.title}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  if (episode.overview != null) ...[
+                    const SizedBox(height: 4),
+                    Text(episode.overview!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.72))),
+                  ],
+                ],
+              ),
+            ),
+            Icon(expanded ? Icons.expand_less : Icons.expand_more,
+                color: kAccent),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
 class _DetailScreenState extends State<DetailScreen> {
   MetaItem? _meta;
   List<Episode> _episodes = [];
@@ -1091,56 +1173,20 @@ class _DetailScreenState extends State<DetailScreen> {
               key: _episodeKeys.putIfAbsent(episodes[ei].id, () => GlobalKey()),
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Card(
-                  margin: const EdgeInsets.symmetric(vertical: 5),
-                  child: ListTile(
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    leading: Row(mainAxisSize: MainAxisSize.min, children: [
-                      IconButton.filled(
-                        tooltip: 'Play · device resolution',
-                        onPressed: (_loadingStreams &&
-                                _selectedEpisodeId == episodes[ei].id)
-                            ? null
-                            : () => _playEpisode(episodes[ei]),
-                        icon: (_loadingStreams &&
-                                _selectedEpisodeId == episodes[ei].id &&
-                                _pendingDevicePlay)
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2.5, color: Colors.white))
-                            : const Icon(Icons.play_arrow_rounded),
-                        style: IconButton.styleFrom(
-                            backgroundColor: kAccent,
-                            foregroundColor: Colors.white),
-                      ),
-                      const SizedBox(width: 8),
-                      PosterImage(
-                          url: episodes[ei].thumbnail,
-                          width: 80,
-                          height: 56,
-                          radius: 12),
-                    ]),
-                    title: Text('${episodes[ei].number}. ${episodes[ei].title}',
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                    subtitle: episodes[ei].overview == null
-                        ? null
-                        : Text(episodes[ei].overview!,
-                            maxLines: 2, overflow: TextOverflow.ellipsis),
-                    trailing: Icon(
-                      _selectedEpisodeId == episodes[ei].id && _episodeExpanded
-                          ? Icons.expand_less
-                          : Icons.expand_more,
-                      color: kAccent,
-                    ),
-                    selected: _selectedEpisodeId == episodes[ei].id,
-                    onTap: () => _toggleEpisode(episodes[ei]),
-                  ),
+                MobileEpisodeRow(
+                  episode: episodes[ei],
+                  selected: _selectedEpisodeId == episodes[ei].id,
+                  expanded:
+                      _selectedEpisodeId == episodes[ei].id && _episodeExpanded,
+                  playLoading: _loadingStreams &&
+                      _selectedEpisodeId == episodes[ei].id &&
+                      _pendingDevicePlay,
+                  onTap: () => _toggleEpisode(episodes[ei]),
+                  onPlay: () => _playEpisode(episodes[ei]),
                 ),
                 if (_selectedEpisodeId == episodes[ei].id && _episodeExpanded)
                   Padding(
+                    key: ValueKey('episode-sources-${episodes[ei].id}'),
                     padding: const EdgeInsets.fromLTRB(4, 6, 4, 14),
                     child: _streamsSection(),
                   ),
