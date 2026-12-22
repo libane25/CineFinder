@@ -1,10 +1,15 @@
 package com.libane25.cinefinder
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.util.Log
+import android.view.ContextThemeWrapper
 import android.net.Uri
 import android.view.View
 import androidx.mediarouter.app.MediaRouteButton
 import androidx.mediarouter.app.MediaRouteChooserDialog
+import androidx.mediarouter.app.MediaRouteControllerDialog
 import androidx.mediarouter.media.MediaRouteSelector
 import com.google.android.gms.cast.CastMediaControlIntent
 import com.google.android.gms.cast.MediaInfo
@@ -55,6 +60,17 @@ class CastManager(
     private val channel = MethodChannel(messenger, "cinefinder/cast")
     private var pending: Map<*, *>? = null
     private var listening = false
+    // Retained so the picker isn't GC'd while on screen.
+    private var pickerDialog: android.app.Dialog? = null
+
+    private fun activity(): Activity? {
+        var c: Context? = context
+        while (c is ContextWrapper) {
+            if (c is Activity) return c
+            c = c.baseContext
+        }
+        return null
+    }
 
     init {
         channel.setMethodCallHandler(this)
@@ -99,25 +115,63 @@ class CastManager(
                 }
                 result.success(null)
             }
-            "showPicker" -> {
-                try {
-                    val selector = MediaRouteSelector.Builder()
-                        .addControlCategory(
-                            CastMediaControlIntent.categoryForCast(CAST_RECEIVER_ID))
-                        .build()
-                    val dialog = MediaRouteChooserDialog(context)
-                    dialog.routeSelector = selector
-                    dialog.show()
-                    result.success(true)
-                } catch (_: Exception) {
-                    result.success(false)
-                }
-            }
+            "showPicker" -> showPicker(result)
             "isCasting" -> {
                 val s = castContext()?.sessionManager?.currentCastSession
                 result.success(s != null && s.isConnected)
             }
             else -> result.notImplemented()
+        }
+    }
+
+    /**
+     * Opens the real device picker. MediaRouteChooserDialog is an
+     * AppCompatDialog: with the plain FlutterActivity theme it throws
+     * "You need to use a Theme.AppCompat theme" on show() — that was
+     * the bug (exception swallowed, Dart toasted, no picker). Wrap
+     * the activity in an AppCompat dialog theme, show on UI thread,
+     * and report success only once the dialog is actually showing.
+     */
+    private fun showPicker(result: MethodChannel.Result) {
+        val activity = activity()
+        if (activity == null || activity.isFinishing) {
+            result.success(false)
+            return
+        }
+        activity.runOnUiThread {
+            try {
+                ensureListener()
+                // Init CastContext so discovery/session manager exist.
+                castContext()
+                val themed = ContextThemeWrapper(
+                    activity,
+                    androidx.appcompat.R.style.Theme_AppCompat_Dialog_Alert
+                )
+                val selector = MediaRouteSelector.Builder()
+                    .addControlCategory(
+                        CastMediaControlIntent.categoryForCast(CAST_RECEIVER_ID))
+                    .build()
+                val session =
+                    castContext()?.sessionManager?.currentCastSession
+                val dialog: android.app.Dialog =
+                    if (session != null && session.isConnected) {
+                        MediaRouteControllerDialog(themed).apply {
+                            routeSelector = selector
+                        }
+                    } else {
+                        MediaRouteChooserDialog(themed).apply {
+                            routeSelector = selector
+                        }
+                    }
+                pickerDialog?.dismiss()
+                pickerDialog = dialog
+                dialog.setOnDismissListener { pickerDialog = null }
+                dialog.show()
+                result.success(dialog.isShowing)
+            } catch (e: Exception) {
+                Log.e("CineFinderCast", "showPicker failed", e)
+                result.success(false)
+            }
         }
     }
 

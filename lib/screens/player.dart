@@ -230,6 +230,18 @@ class _PlayerScreenState extends State<PlayerScreen>
     _triedUrls.add(widget.url);
     _portrait = !TvController.instance.isTv && Store.instance.playerPortrait;
     WidgetsBinding.instance.addObserver(this);
+    // Pause local playback only once a Cast session really starts.
+    CastSupport.listen(
+      onCasting: (device) {
+        if (!mounted) return;
+        _pause();
+        _showIndicator(
+            device == null ? 'Casting' : 'Casting to $device');
+      },
+      onFailed: () {
+        if (mounted) _showIndicator('Chromecast connection failed');
+      },
+    );
     _applyOrientation();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     WakelockPlus.enable();
@@ -920,6 +932,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   void dispose() {
+    CastSupport.stopListening();
     WidgetsBinding.instance.removeObserver(this);
     _resetBrightness();
     HardwareKeyboard.instance.removeHandler(_onTvHardwareKey);
@@ -1341,12 +1354,16 @@ class _PlayerScreenState extends State<PlayerScreen>
       subtitles: subs,
     );
     if (!mounted) return;
-    if (ok) {
-      _pause();
-      await CastSupport.showPicker();
-      _showIndicator('Chromecast: pick your TV');
-    } else {
+    if (!ok) {
       _showIndicator('Chromecast unavailable');
+      return;
+    }
+    // Don't pause yet: film keeps playing until a device is picked
+    // and the session starts (`casting` event pauses it then).
+    final pickerShown = await CastSupport.showPicker();
+    if (!mounted) return;
+    if (!pickerShown) {
+      _showIndicator('No Chromecast found — same Wi-Fi as the TV?');
     }
   }
 
@@ -1514,8 +1531,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           onPressed: _goNextEpisode,
         ),
       if (!TvController.instance.isTv) ...[
-        // Native Cast button opens SDK device picker; long-press
-        // area queues current media. Tap icon below queues first.
+        // Queues current media, then opens the native device picker.
         IconButton(
           focusNode: next(),
           icon: const Icon(Icons.cast_rounded),

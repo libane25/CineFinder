@@ -82,6 +82,29 @@ class CastSupport {
     }
   }
 
+  /// Native session events: `casting` (device name) fires only when
+  /// a session actually starts — that's when local playback pauses,
+  /// never on picker open. `castFailed`/`castEnded` likewise.
+  static void listen({
+    void Function(String? device)? onCasting,
+    void Function()? onFailed,
+    void Function()? onEnded,
+  }) {
+    channel.setMethodCallHandler((call) async {
+      switch (call.method) {
+        case 'casting':
+          onCasting?.call(call.arguments?.toString());
+        case 'castFailed':
+          onFailed?.call();
+        case 'castEnded':
+          onEnded?.call();
+      }
+      return null;
+    });
+  }
+
+  static void stopListening() => channel.setMethodCallHandler(null);
+
   static Future<bool> showPicker() async {
     try {
       return await channel.invokeMethod<bool>('showPicker') ?? false;

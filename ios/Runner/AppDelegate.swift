@@ -74,8 +74,9 @@ import UIKit
             .remoteMediaClient?.stop()
           result(nil)
         case "showPicker":
-          let button = GCKUICastButton(frame: .zero)
-          button.sendActions(for: .touchUpInside)
+          // Real SDK device picker (a detached GCKUICastButton
+          // sendActions does nothing — it has no window).
+          GCKCastContext.sharedInstance().presentCastDialog()
           result(true)
         case "airPlay":
           result(self.presentAirPlay(args: args))

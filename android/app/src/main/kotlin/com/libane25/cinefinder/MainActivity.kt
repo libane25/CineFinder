@@ -20,6 +20,7 @@ import io.flutter.plugin.common.MethodChannel
 @androidx.media3.common.util.UnstableApi
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
+    private var castManager: CastManager? = null
     private val downloadActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val id = intent.getStringExtra(DownloadService.EXTRA_ID)
@@ -61,7 +62,7 @@ class MainActivity : FlutterActivity() {
             "cinefinder/cast_button",
             CastButtonViewFactory()
         )
-        CastManager(this, flutterEngine.dartExecutor.binaryMessenger)
+        castManager = CastManager(this, flutterEngine.dartExecutor.binaryMessenger)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cinefinder/system")
         channel!!
             .setMethodCallHandler { call, result ->
