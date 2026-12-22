@@ -108,16 +108,18 @@ import UIKit
         guard let subURL = sub["url"] as? String,
           subURL.lowercased().contains(".vtt")
         else { continue }
-        tracks.append(
-          GCKMediaTrack(
-            identifier: i + 1,
-            contentIdentifier: subURL,
-            contentType: "text/vtt",
-            type: .text,
-            textSubtype: .subtitles,
-            name: sub["label"] as? String ?? "Subtitles",
-            languageCode: sub["lang"] as? String ?? "en",
-            customData: nil))
+        if let track = GCKMediaTrack(
+          identifier: i + 1,
+          contentIdentifier: subURL,
+          contentType: "text/vtt",
+          type: .text,
+          textSubtype: .subtitles,
+          name: sub["label"] as? String ?? "Subtitles",
+          languageCode: sub["lang"] as? String ?? "en",
+          customData: nil)
+        {
+          tracks.append(track)
+        }
       }
     }
     let builder = GCKMediaInformationBuilder(contentURL: url)
