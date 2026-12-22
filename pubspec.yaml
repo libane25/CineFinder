@@ -1,7 +1,7 @@
 name: cinefinder
 description: CineFinder for Android — catalogue-first movies, series and live TV with user-added Stremio add-on providers.
 publish_to: 'none'
-version: 1.4.24+30
+version: 1.4.25+31
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

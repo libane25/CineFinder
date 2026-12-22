@@ -57,6 +57,11 @@ class MainActivity : FlutterActivity() {
             "cinefinder/media3",
             Media3PlayerViewFactory(flutterEngine.dartExecutor.binaryMessenger)
         )
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "cinefinder/cast_button",
+            CastButtonViewFactory()
+        )
+        CastManager(this, flutterEngine.dartExecutor.binaryMessenger)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cinefinder/system")
         channel!!
             .setMethodCallHandler { call, result ->

@@ -38,7 +38,12 @@
 	<key>NSCameraUsageDescription</key>
 	<string>CineFinder uses the camera to scan the QR code shown on your TV or other device.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>CineFinder uses your local network to receive providers and library data from your phone.</string>
+	<string>CineFinder uses your local network to find Chromecast and AirPlay devices and receive providers from your phone.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_googlecast._tcp</string>
+		<string>_airplay._tcp</string>
+	</array>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>CineFinder can open media and subtitle files you choose.</string>
 	<key>UIApplicationSceneManifest</key>

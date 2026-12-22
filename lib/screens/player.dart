@@ -12,6 +12,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../api.dart';
+import '../cast.dart';
 import '../kids.dart';
 import '../media3_player.dart';
 import '../models.dart';
@@ -1323,6 +1324,46 @@ class _PlayerScreenState extends State<PlayerScreen>
     _scheduleHide();
   }
 
+  Future<void> _startCast() async {
+    if (!CastSupport.castFriendly(_url)) {
+      _showIndicator('Chromecast: MKV may fail — MP4/HLS source works best');
+    }
+    final subs = [
+      for (final sub in _subtitleOptions)
+        if (sub.url.toLowerCase().contains('.vtt'))
+          {'label': sub.label, 'url': sub.url, 'lang': sub.lang ?? 'en'}
+    ];
+    final ok = await CastSupport.load(
+      url: _url,
+      title: _title,
+      poster: widget.meta?.poster ?? widget.meta?.background,
+      position: _position,
+      subtitles: subs,
+    );
+    if (!mounted) return;
+    if (ok) {
+      _pause();
+      await CastSupport.showPicker();
+      _showIndicator('Chromecast: pick your TV');
+    } else {
+      _showIndicator('Chromecast unavailable');
+    }
+  }
+
+  Future<void> _startAirPlay() async {
+    if (!CastSupport.airPlayFriendly(_url)) {
+      _showIndicator('AirPlay needs MP4/HLS — pick that source, or mirror screen');
+      return;
+    }
+    _pause();
+    final ok = await CastSupport.airPlay(
+        url: _url, title: _title, position: _position);
+    if (!mounted) return;
+    _showIndicator(ok
+        ? 'AirPlay: tap AirPlay icon, pick Apple TV'
+        : 'AirPlay unavailable');
+  }
+
   void _qualityMenu() {
     final options = _qualityOptions;
     showModalBottomSheet<void>(
@@ -1472,6 +1513,23 @@ class _PlayerScreenState extends State<PlayerScreen>
           tooltip: 'Next episode',
           onPressed: _goNextEpisode,
         ),
+      if (!TvController.instance.isTv) ...[
+        // Native Cast button opens SDK device picker; long-press
+        // area queues current media. Tap icon below queues first.
+        IconButton(
+          focusNode: next(),
+          icon: const Icon(Icons.cast_rounded),
+          tooltip: 'Chromecast this video',
+          onPressed: _startCast,
+        ),
+        if (Platform.isIOS)
+          IconButton(
+            focusNode: next(),
+            icon: const Icon(Icons.airplay_rounded),
+            tooltip: 'AirPlay this video',
+            onPressed: _startAirPlay,
+          ),
+      ],
       IconButton(
         focusNode: next(),
         icon: const Icon(Icons.picture_in_picture_alt_outlined),
