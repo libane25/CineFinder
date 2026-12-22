@@ -29,6 +29,8 @@ class _DetailScreenState extends State<DetailScreen> {
   List<Episode> _episodes = [];
   int? _season;
   String? _selectedEpisodeId;
+  bool _episodeExpanded = false;
+  final Map<String, GlobalKey> _episodeKeys = {};
   Map<String, List<StreamItem>> _streamsByProvider = {};
   List<SubtitleOption> _subtitleOptions = [];
   bool _loadingMeta = true;
@@ -39,6 +41,7 @@ class _DetailScreenState extends State<DetailScreen> {
   String? _providerFilter;
   int? _qualityFilter;
   bool _pendingPlay = false;
+  bool _pendingDevicePlay = false;
   final _sourcesKey = GlobalKey();
 
   // Deterministic TV focus: one node per stop, arrows move exactly
@@ -199,6 +202,7 @@ class _DetailScreenState extends State<DetailScreen> {
       }
       return;
     }
+    if (!mounted) return;
     final gen = ++_streamGen;
     final providers =
         Store.instance.providers.where((p) => p.hasStreams).toList();
@@ -231,7 +235,10 @@ class _DetailScreenState extends State<DetailScreen> {
         _streamError = 'No streams returned by your providers for this title.';
       }
     });
-    if (_pendingPlay) {
+    if (_pendingDevicePlay) {
+      _pendingDevicePlay = false;
+      _playDeviceBest();
+    } else if (_pendingPlay) {
       _pendingPlay = false;
       _playBest();
     }
@@ -302,7 +309,74 @@ class _DetailScreenState extends State<DetailScreen> {
         alternatives: kKidsMode ? kidsRanked : null);
   }
 
+  /// Device resolution target: shortest physical screen side maps to
+  /// closest quality at/below it (1280px-wide phone -> 1080p).
+  int _deviceTargetHeight() {
+    final mq = MediaQuery.of(context);
+    return deviceTargetHeightFor(mq.size.shortestSide * mq.devicePixelRatio);
+  }
+
+  void _playEpisode(Episode ep) {
+    if (_selectedEpisodeId == ep.id &&
+        !_loadingStreams &&
+        _allStreams.isNotEmpty) {
+      _playDeviceBest();
+      return;
+    }
+    setState(() {
+      _selectedEpisodeId = ep.id;
+      _pendingDevicePlay = true;
+    });
+    _loadStreams(ep.id);
+  }
+
+  void _playDeviceBest() {
+    if (kKidsMode) {
+      _playBest();
+      return;
+    }
+    final best =
+        pickPlayStream(_allStreams, preferredHeight: _deviceTargetHeight());
+    if (best == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('No playable source found — tap episode for Sources')));
+      return;
+    }
+    final ep = _episodes.where((e) => e.id == _selectedEpisodeId).firstOrNull;
+    _playStream(best,
+        episodeLabel: ep == null ? null : 'S${ep.season} E${ep.number}');
+  }
+
+  void _toggleEpisode(Episode ep) {
+    if (_selectedEpisodeId == ep.id && _episodeExpanded) {
+      setState(() => _episodeExpanded = false);
+      return;
+    }
+    final alreadyLoaded = _selectedEpisodeId == ep.id && _allStreams.isNotEmpty;
+    setState(() {
+      _selectedEpisodeId = ep.id;
+      _episodeExpanded = true;
+    });
+    if (!alreadyLoaded) _loadStreams(ep.id);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _episodeKeys[ep.id]?.currentContext;
+      if (ctx != null && mounted) {
+        Scrollable.ensureVisible(ctx,
+            duration: const Duration(milliseconds: 350), alignment: 0.08);
+      }
+    });
+  }
+
   void _scrollToSources() {
+    if (!_tv && item.type == 'series' && !_episodeExpanded) {
+      final ep =
+          _episodes.where((e) => e.id == _selectedEpisodeId).firstOrNull ??
+              _episodes.firstOrNull;
+      if (ep != null) {
+        _toggleEpisode(ep);
+        return;
+      }
+    }
     final ctx = _sourcesKey.currentContext;
     if (ctx != null) {
       Scrollable.ensureVisible(ctx,
@@ -458,7 +532,9 @@ class _DetailScreenState extends State<DetailScreen> {
         visualDensity: VisualDensity.compact,
         backgroundColor: Colors.white.withValues(alpha: 0.08),
         side: BorderSide(
-            color: _tv ? Colors.transparent : Colors.white.withValues(alpha: 0.14)),
+            color: _tv
+                ? Colors.transparent
+                : Colors.white.withValues(alpha: 0.14)),
       );
 
   Widget _peopleRow(String label, List<String> people) {
@@ -532,131 +608,139 @@ class _DetailScreenState extends State<DetailScreen> {
                   Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                  const SizedBox(height: 6),
-                  if (item.logo != null && item.logo!.isNotEmpty)
-                    Image.network(item.logo!,
-                        height: 46,
-                        width: 238,
-                        fit: BoxFit.contain,
-                        alignment: Alignment.centerLeft,
-                        errorBuilder: (_, __, ___) => _tvTitle())
-                  else
-                    _tvTitle(),
-                  const SizedBox(height: 7),
-                  Text(
-                    [
-                      if (item.rating != null)
-                        '★ ${item.rating!.toStringAsFixed(1)}',
-                      if (item.yearLabel.isNotEmpty) item.yearLabel,
-                      if (item.runtime != null && item.runtime!.isNotEmpty)
-                        item.runtime!,
-                      item.type == 'series' ? 'Series' : 'Movie',
-                      ...item.genres.take(3),
-                      if (item.cast.isNotEmpty) item.cast.take(2).join(', '),
-                    ].join('   '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 14,
-                        color: Colors.white.withValues(alpha: 0.85)),
-                  ),
-                  if ((item.description ?? '').isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: 600,
-                      child: Text(item.description!,
-                          maxLines: 2,
+                        const SizedBox(height: 6),
+                        if (item.logo != null && item.logo!.isNotEmpty)
+                          Image.network(item.logo!,
+                              height: 46,
+                              width: 238,
+                              fit: BoxFit.contain,
+                              alignment: Alignment.centerLeft,
+                              errorBuilder: (_, __, ___) => _tvTitle())
+                        else
+                          _tvTitle(),
+                        const SizedBox(height: 7),
+                        Text(
+                          [
+                            if (item.rating != null)
+                              '★ ${item.rating!.toStringAsFixed(1)}',
+                            if (item.yearLabel.isNotEmpty) item.yearLabel,
+                            if (item.runtime != null &&
+                                item.runtime!.isNotEmpty)
+                              item.runtime!,
+                            item.type == 'series' ? 'Series' : 'Movie',
+                            ...item.genres.take(3),
+                            if (item.cast.isNotEmpty)
+                              item.cast.take(2).join(', '),
+                          ].join('   '),
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              fontSize: 13.5,
-                              height: 1.35,
-                              color: Colors.white.withValues(alpha: 0.8))),
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  Row(children: [
-                    _tvStop(
-                      node: _playNode,
-                      autofocus: true,
-                      onTap: _playBest,
-                      right: () => _go(_myListNode),
-                      down: () => _go(_belowActions),
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 20, vertical: 10),
-                            textStyle: const TextStyle(
-                                fontSize: 15, fontWeight: FontWeight.w800)),
-                        onPressed: _playBest,
-                        icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                        label: Text(_loadingStreams
-                            ? 'Finding source…'
-                            : kKidsMode
-                                ? 'Play · Best for device'
-                                : 'Play · ${qualityHeightLabel(effectivePreferredQuality(Store.instance.preferredQuality, isTv: true))}'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    AnimatedBuilder(
-                      animation: Store.instance,
-                      builder: (context, _) {
-                        final saved = Store.instance.inMyList(item.id);
-                        return _tvStop(
-                          node: _myListNode,
-                          onTap: () => Store.instance.toggleMyList(item),
-                          left: () => _go(_playNode),
-                          right: () => _go(_imdbNode),
-                          up: () => _go(_playNode),
-                          down: () => _go(_belowActions),
-                          child: Glass(
-                            radius: 999,
-                            child: TextButton.icon(
-                              onPressed: () =>
-                                  Store.instance.toggleMyList(item),
-                              icon: Icon(saved ? Icons.check : Icons.add,
-                                  color: Colors.white, size: 18),
-                              label: Text(saved ? 'In My List' : 'My List',
-                                  style: const TextStyle(color: Colors.white)),
+                              fontSize: 14,
+                              color: Colors.white.withValues(alpha: 0.85)),
+                        ),
+                        if ((item.description ?? '').isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: 600,
+                            child: Text(item.description!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 13.5,
+                                    height: 1.35,
+                                    color:
+                                        Colors.white.withValues(alpha: 0.8))),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        Row(children: [
+                          _tvStop(
+                            node: _playNode,
+                            autofocus: true,
+                            onTap: _playBest,
+                            right: () => _go(_myListNode),
+                            down: () => _go(_belowActions),
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 20, vertical: 10),
+                                  textStyle: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800)),
+                              onPressed: _playBest,
+                              icon: const Icon(Icons.play_arrow_rounded,
+                                  size: 22),
+                              label: Text(_loadingStreams
+                                  ? 'Finding source…'
+                                  : kKidsMode
+                                      ? 'Play · Best for device'
+                                      : 'Play · ${qualityHeightLabel(effectivePreferredQuality(Store.instance.preferredQuality, isTv: true))}'),
                             ),
                           ),
-                        );
-                      },
-                    ),
-                    const SizedBox(width: 10),
-                    _tvStop(
-                      node: _imdbNode,
-                      onTap: () {},
-                      left: () => _go(_myListNode),
-                      up: () => _go(_playNode),
-                      down: () => _go(_belowActions),
-                      child: Glass(
-                        radius: 999,
-                        child: TextButton.icon(
-                          onPressed: () {},
-                          icon: const Icon(Icons.star_rounded,
-                              color: Color(0xFFFACC15), size: 18),
-                          label: Text(
-                              item.rating != null
-                                  ? item.rating!.toStringAsFixed(1)
-                                  : 'IMDb',
-                              style: const TextStyle(color: Colors.white)),
-                        ),
-                      ),
-                    ),
-                  ]),
+                          const SizedBox(width: 10),
+                          AnimatedBuilder(
+                            animation: Store.instance,
+                            builder: (context, _) {
+                              final saved = Store.instance.inMyList(item.id);
+                              return _tvStop(
+                                node: _myListNode,
+                                onTap: () => Store.instance.toggleMyList(item),
+                                left: () => _go(_playNode),
+                                right: () => _go(_imdbNode),
+                                up: () => _go(_playNode),
+                                down: () => _go(_belowActions),
+                                child: Glass(
+                                  radius: 999,
+                                  child: TextButton.icon(
+                                    onPressed: () =>
+                                        Store.instance.toggleMyList(item),
+                                    icon: Icon(saved ? Icons.check : Icons.add,
+                                        color: Colors.white, size: 18),
+                                    label: Text(
+                                        saved ? 'In My List' : 'My List',
+                                        style: const TextStyle(
+                                            color: Colors.white)),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 10),
+                          _tvStop(
+                            node: _imdbNode,
+                            onTap: () {},
+                            left: () => _go(_myListNode),
+                            up: () => _go(_playNode),
+                            down: () => _go(_belowActions),
+                            child: Glass(
+                              radius: 999,
+                              child: TextButton.icon(
+                                onPressed: () {},
+                                icon: const Icon(Icons.star_rounded,
+                                    color: Color(0xFFFACC15), size: 18),
+                                label: Text(
+                                    item.rating != null
+                                        ? item.rating!.toStringAsFixed(1)
+                                        : 'IMDb',
+                                    style:
+                                        const TextStyle(color: Colors.white)),
+                              ),
+                            ),
+                          ),
+                        ]),
                       ]),
                   Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                  if (_loadingMeta)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 16),
-                      child: CircularProgressIndicator(color: kAccent),
-                    ),
-                  if (item.type == 'series' && _episodes.isNotEmpty)
-                    _episodesSection(),
-                  const SizedBox(height: 10),
-                  _streamsSection(),
+                        if (_loadingMeta)
+                          const Padding(
+                            padding: EdgeInsets.only(top: 16),
+                            child: CircularProgressIndicator(color: kAccent),
+                          ),
+                        if (item.type == 'series' && _episodes.isNotEmpty)
+                          _episodesSection(),
+                        const SizedBox(height: 10),
+                        _streamsSection(),
                       ]),
                 ],
               ),
@@ -865,8 +949,10 @@ class _DetailScreenState extends State<DetailScreen> {
             child: Center(child: CircularProgressIndicator(color: kAccent)),
           ),
         if (item.type == 'series' && _episodes.isNotEmpty) _episodesSection(),
-        const SizedBox(height: 26),
-        _streamsSection(),
+        if (item.type != 'series') ...[
+          const SizedBox(height: 26),
+          _streamsSection(),
+        ],
         if (_moreLikeThis.isNotEmpty)
           SectionRow(
             title: 'More Like This',
@@ -915,7 +1001,10 @@ class _DetailScreenState extends State<DetailScreen> {
                   Text(seasons[i] == 0 ? 'Specials' : 'Season ${seasons[i]}'),
               selected: _season == seasons[i],
               showCheckmark: false,
-              onSelected: (_) => setState(() => _season = seasons[i]),
+              onSelected: (_) => setState(() {
+                _season = seasons[i];
+                _episodeExpanded = false;
+              }),
             ),
           ),
         ),
@@ -998,34 +1087,64 @@ class _DetailScreenState extends State<DetailScreen> {
                 : _providerChipNodes.firstOrNull ??
                     _qualityChipNodes.firstOrNull ??
                     _streamNodes.firstOrNull),
-            child: Card(
-              margin: const EdgeInsets.symmetric(vertical: 5),
-              child: ListTile(
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                leading: PosterImage(
-                    url: episodes[ei].thumbnail,
-                    width: 96,
-                    height: 56,
-                    radius: 12),
-                title: Text('${episodes[ei].number}. ${episodes[ei].title}',
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: episodes[ei].overview == null
-                    ? null
-                    : Text(episodes[ei].overview!,
-                        maxLines: 2, overflow: TextOverflow.ellipsis),
-                trailing: Icon(
-                  _selectedEpisodeId == episodes[ei].id
-                      ? Icons.expand_less
-                      : Icons.play_circle_outline,
-                  color: kAccent,
+            child: Column(
+              key: _episodeKeys.putIfAbsent(episodes[ei].id, () => GlobalKey()),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Card(
+                  margin: const EdgeInsets.symmetric(vertical: 5),
+                  child: ListTile(
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    leading: Row(mainAxisSize: MainAxisSize.min, children: [
+                      IconButton.filled(
+                        tooltip: 'Play · device resolution',
+                        onPressed: (_loadingStreams &&
+                                _selectedEpisodeId == episodes[ei].id)
+                            ? null
+                            : () => _playEpisode(episodes[ei]),
+                        icon: (_loadingStreams &&
+                                _selectedEpisodeId == episodes[ei].id &&
+                                _pendingDevicePlay)
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2.5, color: Colors.white))
+                            : const Icon(Icons.play_arrow_rounded),
+                        style: IconButton.styleFrom(
+                            backgroundColor: kAccent,
+                            foregroundColor: Colors.white),
+                      ),
+                      const SizedBox(width: 8),
+                      PosterImage(
+                          url: episodes[ei].thumbnail,
+                          width: 80,
+                          height: 56,
+                          radius: 12),
+                    ]),
+                    title: Text('${episodes[ei].number}. ${episodes[ei].title}',
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: episodes[ei].overview == null
+                        ? null
+                        : Text(episodes[ei].overview!,
+                            maxLines: 2, overflow: TextOverflow.ellipsis),
+                    trailing: Icon(
+                      _selectedEpisodeId == episodes[ei].id && _episodeExpanded
+                          ? Icons.expand_less
+                          : Icons.expand_more,
+                      color: kAccent,
+                    ),
+                    selected: _selectedEpisodeId == episodes[ei].id,
+                    onTap: () => _toggleEpisode(episodes[ei]),
+                  ),
                 ),
-                selected: _selectedEpisodeId == episodes[ei].id,
-                onTap: () {
-                  setState(() => _selectedEpisodeId = episodes[ei].id);
-                  _loadStreams(episodes[ei].id);
-                },
-              ),
+                if (_selectedEpisodeId == episodes[ei].id && _episodeExpanded)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 6, 4, 14),
+                    child: _streamsSection(),
+                  ),
+              ],
             ),
           ),
     ]);
@@ -1293,7 +1412,8 @@ class _DetailScreenState extends State<DetailScreen> {
                 scrollDirection: Axis.horizontal,
                 clipBehavior: Clip.none,
                 cacheExtent: 700,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 itemCount: visibleStreams.length,
                 separatorBuilder: (_, __) => const SizedBox(width: 12),
                 itemBuilder: (_, i) => _streamCard(visibleStreams[i], i),

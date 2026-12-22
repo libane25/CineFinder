@@ -562,3 +562,13 @@ int? pickBestAudioTrackIndex(
   }
   return (width: width, height: height);
 }
+
+/// Device resolution target from shortest physical screen side:
+/// 1280px-wide phone -> 1080, 800px -> 720, 2560px -> 2160.
+int deviceTargetHeightFor(double shortestPx) {
+  var target = 720;
+  for (final q in kQualityOptions) {
+    if (q <= shortestPx) target = q;
+  }
+  return target;
+}
