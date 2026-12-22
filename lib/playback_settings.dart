@@ -437,7 +437,28 @@ PlayerEngine playerEngineFor(String url,
 }
 
 /// Aspect modes shown in the player sheet, in display order.
-const kAspectModes = ['Fit', 'Fill', 'Stretch', '16:9', '4:3'];
+const kAspectModes = ['Auto', 'Fit', 'Fill', 'Stretch', '16:9', '4:3'];
+
+/// Auto aspect: pick Fill only when video and screen shapes are close
+/// enough that cropping is small (<=25% shape mismatch, e.g. 2.39:1
+/// film or 16:9 series on a tall phone). Wider/narrower than that,
+/// Fit keeps the whole picture with bars. Never Stretch/distort.
+String autoAspectMode({double? videoAspect, required double screenAspect}) {
+  if (videoAspect == null || videoAspect <= 0 || screenAspect <= 0) {
+    return 'Fit';
+  }
+  final ratio = videoAspect > screenAspect
+      ? videoAspect / screenAspect
+      : screenAspect / videoAspect;
+  return ratio <= 1.25 ? 'Fill' : 'Fit';
+}
+
+/// Resolve a saved aspect choice to the concrete mode to render.
+String resolvedAspectMode(String mode,
+        {double? videoAspect, required double screenAspect}) =>
+    mode == 'Auto'
+        ? autoAspectMode(videoAspect: videoAspect, screenAspect: screenAspect)
+        : mode;
 
 /// Orientation axis names for the player rotation toggle. Vertical
 /// allows both portrait directions, horizontal both landscape ones,

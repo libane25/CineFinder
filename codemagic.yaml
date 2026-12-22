@@ -31,15 +31,15 @@ workflows:
         script: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Test
         script: flutter test
-      - name: Build unsigned iOS app v1.2.7
-        script: flutter build ios --release --no-codesign --build-name=1.2.7 --build-number=11
+      - name: Build unsigned iOS app v1.2.8
+        script: flutter build ios --release --no-codesign --build-name=1.2.8 --build-number=12
       - name: Package IPA
         script: |
           mkdir -p Payload
           cp -R build/ios/iphoneos/Runner.app Payload/CineFinder.app
-          zip -qry CineFinder-v127.ipa Payload
-          ls -lh CineFinder-v127.ipa
+          zip -qry CineFinder-v128.ipa Payload
+          ls -lh CineFinder-v128.ipa
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Payload/CineFinder.app/Info.plist
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Payload/CineFinder.app/Info.plist
     artifacts:
-      - CineFinder-v127.ipa
+      - CineFinder-v128.ipa

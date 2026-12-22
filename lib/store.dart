@@ -20,7 +20,7 @@ class Store extends ChangeNotifier {
   List<ContinueEntry> continueWatching = [];
   List<Provider> providers = [];
   String m3uUrl = '';
-  String aspectMode = 'Fit';
+  String aspectMode = 'Auto';
   bool playerPortrait = false; // vertical player orientation
   String tvMode = 'auto'; // auto | on | off
   String audioLanguage = 'en';
@@ -41,7 +41,9 @@ class Store extends ChangeNotifier {
     providers =
         _readList('providers').map((j) => Provider.fromJson(j)).toList();
     m3uUrl = _prefs.getString('m3uUrl') ?? '';
-    aspectMode = _prefs.getString('aspectMode') ?? 'Fit';
+    // New key: Auto is the default now; old saved Fit was the old default.
+    aspectMode = _prefs.getString('aspectModeV2') ?? 'Auto';
+    if (!kAspectModes.contains(aspectMode)) aspectMode = 'Auto';
     playerPortrait = _prefs.getBool('playerPortrait') ?? false;
     tvMode = _prefs.getString('tvMode') ?? 'auto';
     if (!const {'auto', 'on', 'off'}.contains(tvMode)) tvMode = 'auto';
@@ -149,7 +151,7 @@ class Store extends ChangeNotifier {
 
   Future<void> setAspectMode(String mode) async {
     aspectMode = mode;
-    await _prefs.setString('aspectMode', mode);
+    await _prefs.setString('aspectModeV2', mode);
   }
 
   Future<void> setPlayerPortrait(bool portrait) async {
@@ -242,14 +244,18 @@ class Store extends ChangeNotifier {
     }
     for (final j in listOf('myList')) {
       final item = MetaItem.fromJson(j);
-      if (item.id.isNotEmpty && !inMyList(item.id) && (!kKidsMode || isKidsSafe(item))) {
+      if (item.id.isNotEmpty &&
+          !inMyList(item.id) &&
+          (!kKidsMode || isKidsSafe(item))) {
         myList.add(item);
         counts['myList'] = counts['myList']! + 1;
       }
     }
     for (final j in listOf('history')) {
       final item = MetaItem.fromJson(j);
-      if (item.id.isNotEmpty && !history.any((e) => e.id == item.id) && (!kKidsMode || isKidsSafe(item))) {
+      if (item.id.isNotEmpty &&
+          !history.any((e) => e.id == item.id) &&
+          (!kKidsMode || isKidsSafe(item))) {
         history.add(item);
         counts['history'] = counts['history']! + 1;
       }

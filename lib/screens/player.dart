@@ -35,7 +35,7 @@ class _Cue {
 /// autoplay-next, TV remote.
 
 /// Aspect-ratio picker. Scrollable and compact so every alternative
-/// (Fit/Fill/Stretch/16:9/4:3) is reachable in landscape, where the
+/// (Auto/Fit/Fill/Stretch/16:9/4:3) is reachable in landscape, where the
 /// old fixed Column sheet cut the list off below the screen edge.
 class AspectRatioSheet extends StatelessWidget {
   final String selected;
@@ -66,6 +66,9 @@ class AspectRatioSheet extends StatelessWidget {
                 visualDensity: VisualDensity.compact,
                 minTileHeight: 44,
                 title: Text(mode),
+                subtitle: mode == 'Auto'
+                    ? const Text('Matches this phone automatically')
+                    : null,
                 trailing: mode == selected
                     ? const Icon(Icons.check, color: kAccent)
                     : null,
@@ -146,7 +149,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   double _rate = 1.0;
-  String _aspect = 'Fit';
+  String _aspect = 'Auto';
+  String? _lastMedia3Aspect;
   bool _portrait = false; // vertical (true) vs horizontal player
   double _brightness = 0.6;
   bool _brightnessTouched = false; // swipe set a window override
@@ -214,7 +218,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     super.initState();
     _aspect = _aspectModes.contains(Store.instance.aspectMode)
         ? Store.instance.aspectMode
-        : 'Fit';
+        : 'Auto';
     _url = widget.url;
     _title = widget.title;
     _episodeId = widget.episodeId;
@@ -451,7 +455,8 @@ class _PlayerScreenState extends State<PlayerScreen>
             ? null
             : store.subtitleLanguage,
       );
-      _media3.setAspect(_aspect);
+      _lastMedia3Aspect = _aspect == 'Auto' ? 'Fit' : _aspect;
+      _media3.setAspect(_lastMedia3Aspect!);
       _media3.setRate(_rate);
       _media3.setVolume(_volume / 100);
     } else {
@@ -965,7 +970,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     _showIndicator(seconds > 0 ? '+${seconds}s' : '${seconds}s');
   }
 
-  BoxFit get _fit => switch (_aspect) {
+  String _resolvedAspect(double screenAspect) => resolvedAspectMode(_aspect,
+      videoAspect: _videoAspect, screenAspect: screenAspect);
+
+  BoxFit _fitFor(double screenAspect) =>
+      switch (_resolvedAspect(screenAspect)) {
         'Fill' => BoxFit.cover,
         'Stretch' => BoxFit.fill,
         _ => BoxFit.contain,
@@ -1380,9 +1389,13 @@ class _PlayerScreenState extends State<PlayerScreen>
         onSelected: (mode) {
           setState(() => _aspect = mode);
           Store.instance.setAspectMode(mode);
-          _media3.setAspect(mode);
+          final size = MediaQuery.of(context).size;
+          final resolved = _resolvedAspect(size.width / size.height);
+          _lastMedia3Aspect = resolved;
+          _media3.setAspect(resolved);
           Navigator.pop(ctx);
-          _showIndicator('Aspect: $mode');
+          _showIndicator(
+              mode == 'Auto' ? 'Aspect: Auto ($resolved)' : 'Aspect: $mode');
         },
       ),
     );
@@ -1478,6 +1491,14 @@ class _PlayerScreenState extends State<PlayerScreen>
   Widget build(BuildContext context) {
     final cue = _currentCue;
     final screen = MediaQuery.of(context).size;
+    final screenAspect = screen.width / screen.height;
+    final resolvedAspect = _resolvedAspect(screenAspect);
+    if (_engine == PlayerEngine.media3 && _lastMedia3Aspect != resolvedAspect) {
+      _lastMedia3Aspect = resolvedAspect;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _media3.setAspect(resolvedAspect);
+      });
+    }
     // Vertical: video fits the full width in its own aspect box,
     // centered, controls below it — never the tall cropped fill.
     final portraitLayout =
@@ -1537,7 +1558,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         ? const SizedBox.shrink()
                         : Video(
                             controller: _controller!,
-                            fit: _fit,
+                            fit: _fitFor(screenAspect),
                             aspectRatio: _aspectRatio,
                             controls: NoVideoControls,
                           ),
@@ -1554,12 +1575,10 @@ class _PlayerScreenState extends State<PlayerScreen>
             else if (_controller != null)
               Video(
                 controller: _controller!,
-                fit: _fit,
+                fit: _fitFor(screenAspect),
                 aspectRatio: _aspectRatio,
                 controls: NoVideoControls,
               ),
-            if (_buffering)
-              const Center(child: CircularProgressIndicator(color: kAccent)),
             if (cue != null)
               Positioned(
                 left: 24,
@@ -1829,6 +1848,33 @@ class _PlayerScreenState extends State<PlayerScreen>
                 ),
               ),
             ),
+            // Loading on TOP of controls/play-pause (was behind them).
+            if (_buffering)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 22, vertical: 18),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: const Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircularProgressIndicator(color: kAccent),
+                          SizedBox(height: 10),
+                          Text('Loading…',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ]),
         ),
       ),

@@ -286,12 +286,27 @@ void main() {
   });
   hybridRoutingTests();
 
+  test('auto aspect matches phone, never stretch', () {
+    const phone = 19.5 / 9; // tall phone landscape
+    expect(autoAspectMode(videoAspect: 2.39, screenAspect: phone), 'Fill');
+    expect(autoAspectMode(videoAspect: 16 / 9, screenAspect: phone), 'Fill');
+    expect(autoAspectMode(videoAspect: 4 / 3, screenAspect: phone), 'Fit');
+    expect(autoAspectMode(videoAspect: 2.76, screenAspect: 16 / 9), 'Fit');
+    expect(autoAspectMode(videoAspect: 16 / 9, screenAspect: 16 / 9), 'Fill');
+    expect(autoAspectMode(videoAspect: null, screenAspect: phone), 'Fit');
+    expect(
+        resolvedAspectMode('Stretch', videoAspect: 16 / 9, screenAspect: phone),
+        'Stretch');
+    expect(resolvedAspectMode('Auto', videoAspect: 4 / 3, screenAspect: phone),
+        'Fit');
+  });
+
   test('player orientation: vertical and horizontal axes', () {
     expect(
         playerOrientationNames(portrait: true), ['portraitUp', 'portraitDown']);
     expect(playerOrientationNames(portrait: false),
         ['landscapeLeft', 'landscapeRight']);
-    expect(kAspectModes, ['Fit', 'Fill', 'Stretch', '16:9', '4:3']);
+    expect(kAspectModes, ['Auto', 'Fit', 'Fill', 'Stretch', '16:9', '4:3']);
   });
 
   testWidgets('aspect sheet shows all alternatives in landscape',
@@ -311,8 +326,8 @@ void main() {
       expect(tester.getBottomRight(find.text(mode)).dy, lessThanOrEqualTo(360),
           reason: mode);
     }
-    await tester.tap(find.text('4:3'));
-    expect(picked, '4:3');
+    await tester.tap(find.text('Auto'));
+    expect(picked, 'Auto');
   });
 }
 
