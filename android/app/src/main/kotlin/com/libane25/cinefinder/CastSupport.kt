@@ -155,12 +155,12 @@ class CastManager(
                     castContext()?.sessionManager?.currentCastSession
                 val dialog: android.app.Dialog =
                     if (session != null && session.isConnected) {
-                        MediaRouteControllerDialog(themed).apply {
-                            routeSelector = selector
-                        }
+                        // Controller dialog has no routeSelector API;
+                        // it controls the already-selected route.
+                        MediaRouteControllerDialog(themed)
                     } else {
                         MediaRouteChooserDialog(themed).apply {
-                            routeSelector = selector
+                            setRouteSelector(selector)
                         }
                     }
                 pickerDialog?.dismiss()
