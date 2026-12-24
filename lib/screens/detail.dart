@@ -118,6 +118,7 @@ class _DetailScreenState extends State<DetailScreen> {
   bool _loadingMeta = true;
   bool _loadingStreams = false;
   String? _streamError;
+  String? _lastStreamId;
   List<MetaItem> _moreLikeThis = [];
   int _streamGen = 0;
   String? _providerFilter;
@@ -285,6 +286,7 @@ class _DetailScreenState extends State<DetailScreen> {
       return;
     }
     if (!mounted) return;
+    _lastStreamId = streamId;
     final gen = ++_streamGen;
     final providers =
         Store.instance.providers.where((p) => p.hasStreams).toList();
@@ -295,11 +297,17 @@ class _DetailScreenState extends State<DetailScreen> {
       _streamError = null;
       _streamsByProvider = {};
     });
+    // Keep the real failure per provider: a timeout/DNS/HTTP error on
+    // one device must not look identical to "provider returned []".
+    final providerErrors = <String, String>{};
     final results = await Future.wait([
       for (final p in providers)
         Api.streams(p, item.type, streamId).then(
           (s) => MapEntry(p.name, s),
-          onError: (_) => MapEntry(p.name, <StreamItem>[]),
+          onError: (Object e) {
+            providerErrors[p.name] = _shortProviderError(e);
+            return MapEntry(p.name, <StreamItem>[]);
+          },
         ),
     ]);
     final subs = await Future.wait([
@@ -314,7 +322,11 @@ class _DetailScreenState extends State<DetailScreen> {
       _subtitleOptions = subs.expand((s) => s).toList();
       _loadingStreams = false;
       if (_streamsByProvider.isEmpty && providers.isNotEmpty) {
-        _streamError = 'No streams returned by your providers for this title.';
+        _streamError = providerErrors.isEmpty
+            ? 'No streams returned by your providers for this title.'
+            : providerErrors.entries
+                .map((e) => '${e.key}: ${e.value}')
+                .join('\n');
       }
     });
     if (_pendingDevicePlay) {
@@ -324,6 +336,19 @@ class _DetailScreenState extends State<DetailScreen> {
       _pendingPlay = false;
       _playBest();
     }
+  }
+
+  static String _shortProviderError(Object e) {
+    final t = e.toString();
+    if (t.contains('TimeoutException')) {
+      return 'timed out — provider slow or unreachable on this network. Tap Retry.';
+    }
+    if (t.contains('SocketException') || t.contains('ClientException')) {
+      return 'network error — check Wi-Fi/DNS/ad-block on this device. Tap Retry.';
+    }
+    final http = RegExp(r'HTTP (\d+)').firstMatch(t);
+    if (http != null) return 'HTTP ${http.group(1)} from provider. Tap Retry.';
+    return 'failed to load. Tap Retry.';
   }
 
   /// Stremio-like Play: auto-pick best stream at preferred quality.
@@ -1449,8 +1474,19 @@ class _DetailScreenState extends State<DetailScreen> {
               child: Center(child: CircularProgressIndicator(color: kAccent)),
             )
           else if (_streamError != null)
-            Text(_streamError!,
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.65)))
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(_streamError!,
+                  style:
+                      TextStyle(color: Colors.white.withValues(alpha: 0.65))),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: _lastStreamId == null
+                    ? null
+                    : () => _loadStreams(_lastStreamId!),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry sources'),
+              ),
+            ])
           else if (_tv)
             SizedBox(
               height: 134,

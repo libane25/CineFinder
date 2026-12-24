@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -22,10 +24,10 @@ class Api {
   static final _client = http.Client();
   static const _headers = {'User-Agent': 'CineFinder/1.0 (Android)'};
 
-  static Future<dynamic> _getJson(String url) async {
-    final res = await _client
-        .get(Uri.parse(url), headers: _headers)
-        .timeout(const Duration(seconds: 25));
+  static Future<dynamic> _getJson(String url,
+      {Duration timeout = const Duration(seconds: 25)}) async {
+    final res =
+        await _client.get(Uri.parse(url), headers: _headers).timeout(timeout);
     if (res.statusCode != 200) {
       throw Exception('HTTP ${res.statusCode} for $url');
     }
@@ -139,7 +141,23 @@ class Api {
   /// preserved) and rendered as unsupported by the UI; direct URLs play.
   static Future<List<StreamItem>> streams(
       Provider provider, String type, String id) async {
-    final data = await _getJson('${provider.baseUrl}/stream/$type/$id.json');
+    // Torrentio/debrid add-ons can be slow on first fetch (uncached
+    // title, tablet on home Wi-Fi): 45s + one retry on transient
+    // network failure instead of silently returning no streams.
+    dynamic data;
+    for (var attempt = 0;; attempt++) {
+      try {
+        data = await _getJson('${provider.baseUrl}/stream/$type/$id.json',
+            timeout: const Duration(seconds: 45));
+        break;
+      } catch (e) {
+        final transient = e is TimeoutException ||
+            e is SocketException ||
+            e is http.ClientException;
+        if (!transient || attempt >= 1) rethrow;
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    }
     final raw = data is Map ? data['streams'] : null;
     final list = raw is List ? raw : const [];
     return list
