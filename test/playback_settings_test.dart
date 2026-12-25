@@ -344,6 +344,15 @@ void hybridRoutingTests() {
     expect(playerEngineFor('https://x/movie.mp4', isAndroid: false),
         PlayerEngine.mediaKit);
     expect(needsMediaKitFallback('https://x/a.webm'), isFalse);
+    // Extensionless Comet/debrid redirect URL, MKV only in filename.
+    expect(
+        playerEngineFor('https://comet.example/playback/abc',
+            isAndroid: true, filenameHint: 'Movie 2026.mkv'),
+        PlayerEngine.mediaKit);
+    expect(
+        playerEngineFor('https://comet.example/playback/abc',
+            isAndroid: true, isTv: true, filenameHint: 'Movie 2026.mkv'),
+        PlayerEngine.media3);
   });
 
   test('TV: auto quality capped 1080p, MKV hardware via Media3', () {

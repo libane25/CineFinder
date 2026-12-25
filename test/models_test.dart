@@ -30,6 +30,20 @@ void main() {
     });
     expect(s.isDirect, isTrue);
     expect(s.fileNameHint, 'Movie 2026.mkv');
+    expect(s.requestHeaders, isEmpty);
+  });
+
+  test('proxyHeaders request parsed for playback', () {
+    final s = StreamItem.fromJson('Comet', {
+      'url': 'https://comet.example/playback/abc',
+      'behaviorHints': {
+        'filename': 'Movie.mkv',
+        'proxyHeaders': {
+          'request': {'User-Agent': 'UA/1', 'Referer': 'https://x/'}
+        },
+      },
+    });
+    expect(s.requestHeaders, {'User-Agent': 'UA/1', 'Referer': 'https://x/'});
   });
 
   test('m3u parse with logos and groups', () {

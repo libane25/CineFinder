@@ -421,8 +421,19 @@ bool needsMediaKitFallback(String url) {
 }
 
 PlayerEngine playerEngineFor(String url,
-    {required bool isAndroid, bool isTv = false}) {
+    {required bool isAndroid, bool isTv = false, String? filenameHint}) {
   if (!isAndroid) return PlayerEngine.mediaKit;
+  // Debrid playback URLs (Comet ElfHosted etc.) are often
+  // extensionless redirect endpoints; the real container is only in
+  // behaviorHints.filename. Route by that too, or an MKV lands on
+  // Media3 and sits black at 00:00.
+  final hint = (filenameHint ?? '').toLowerCase();
+  if (hint.isNotEmpty && !needsMediaKitFallback(url)) {
+    if (isTv && hint.endsWith('.mkv')) return PlayerEngine.media3;
+    if (_mediaKitExtensions.any(hint.endsWith)) {
+      return PlayerEngine.mediaKit;
+    }
+  }
   // TV: MKV goes to Media3 first — ExoPlayer's Matroska extractor +
   // hardware HEVC decode is smooth where libmpv software-decoded 4K
   // MKV lagged like hell. Unsupported audio/container still falls

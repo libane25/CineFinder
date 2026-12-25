@@ -520,6 +520,8 @@ class _DetailScreenState extends State<DetailScreen> {
           episodes: _episodes,
           providerName: stream.providerName,
           streamQuality: stream.quality,
+          headers: stream.requestHeaders,
+          filenameHint: stream.fileNameHint,
           alternatives: alternatives ?? _allStreams,
         ),
       ),

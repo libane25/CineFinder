@@ -220,6 +220,21 @@ class StreamItem {
       );
 
   bool get isDirect => url != null && url!.startsWith('http');
+
+  /// Headers the add-on requires for playback (Stremio
+  /// behaviorHints.proxyHeaders.request). Comet/debrid playback
+  /// endpoints can 403/stall without these, while a plain download
+  /// (which follows redirects with its own UA) still works.
+  Map<String, String> get requestHeaders {
+    final proxy = behaviorHints['proxyHeaders'];
+    if (proxy is! Map) return const {};
+    final request = proxy['request'];
+    if (request is! Map) return const {};
+    return {
+      for (final e in request.entries)
+        if (e.value != null) '${e.key}': '${e.value}',
+    };
+  }
   bool get isHashOnly => !isDirect && infoHash != null;
 
   String get _haystack => '${name ?? ''} ${title ?? ''} ${description ?? ''}';

@@ -16,7 +16,9 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import io.flutter.plugin.common.BinaryMessenger
@@ -57,6 +59,16 @@ class Media3PlayerView(
     private val isTv: Boolean =
         (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)
             ?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    // Debrid playback endpoints (Comet ElfHosted -> RD CDN) redirect
+    // and may reject ExoPlayer's default UA; a plain download with
+    // CineFinder UA + redirect following worked while streaming sat
+    // black at 00:00. Match the downloader, allow cross-protocol
+    // redirects, and accept per-stream proxy headers from Dart.
+    private val httpFactory = DefaultHttpDataSource.Factory()
+        .setUserAgent("CineFinder/1.0 (Android)")
+        .setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(15_000)
+        .setReadTimeoutMs(30_000)
     private val player: ExoPlayer = ExoPlayer.Builder(
         context,
         DefaultRenderersFactory(context)
@@ -67,6 +79,7 @@ class Media3PlayerView(
                 DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
             )
     )
+        .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
         .setHandleAudioBecomingNoisy(true)
         .setLoadControl(
             DefaultLoadControl.Builder()
@@ -255,6 +268,19 @@ class Media3PlayerView(
                 val subLang = args?.get("subtitleLanguage")?.toString()
                 val maxVideoHeight =
                     (args?.get("maxVideoHeight") as? Number)?.toInt() ?: 0
+                val headers = (args?.get("headers") as? Map<*, *>)
+                    ?.entries
+                    ?.associate { it.key.toString() to it.value.toString() }
+                    ?: emptyMap()
+                httpFactory.setDefaultRequestProperties(
+                    headers.filterKeys {
+                        !it.equals("User-Agent", ignoreCase = true)
+                    }
+                )
+                headers.entries
+                    .firstOrNull { it.key.equals("User-Agent", true) }
+                    ?.let { httpFactory.setUserAgent(it.value) }
+                    ?: httpFactory.setUserAgent("CineFinder/1.0 (Android)")
                 val builder = player.trackSelectionParameters.buildUpon()
                 if (maxVideoHeight > 0) {
                     // TV adaptive cap (HLS/DASH renditions). Single

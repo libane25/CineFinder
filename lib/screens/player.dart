@@ -93,6 +93,8 @@ class PlayerScreen extends StatefulWidget {
   final List<Episode> episodes;
   final String? providerName;
   final String? streamQuality;
+  final Map<String, String> headers;
+  final String? filenameHint;
   final List<StreamItem> alternatives;
 
   const PlayerScreen({
@@ -106,6 +108,8 @@ class PlayerScreen extends StatefulWidget {
     this.episodes = const [],
     this.providerName,
     this.streamQuality,
+    this.headers = const {},
+    this.filenameHint,
     this.alternatives = const [],
   });
 
@@ -126,6 +130,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   final Media3Controller _media3 = Media3Controller();
   PlayerEngine _engine = PlayerEngine.mediaKit;
   bool _forceMediaKit = false; // ASS subtitle / Media3 error fallback
+  bool _forceMedia3 = false; // media_kit stall fallback
+  Timer? _stallTimer;
+  bool _stallFallbackUsed = false;
   List<EmbeddedTrack> _audioTracks = const [];
   List<EmbeddedTrack> _subtitleTracks = const [];
   final Map<String, AudioTrack> _kitAudioById = {};
@@ -170,6 +177,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   late List<SubtitleOption> _subtitleOptions;
   String? _providerName;
   String? _streamQuality;
+  Map<String, String> _headers = const {};
+  String? _filenameHint;
   Duration? _pendingSeek;
   String? _switchFromUrl;
   Duration _switchFromPosition = Duration.zero;
@@ -226,6 +235,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _subtitleOptions = widget.subtitleOptions;
     _providerName = widget.providerName;
     _streamQuality = widget.streamQuality;
+    _headers = widget.headers;
+    _filenameHint = widget.filenameHint;
     _alternatives = widget.alternatives;
     _triedUrls.add(widget.url);
     _portrait = !TvController.instance.isTv && Store.instance.playerPortrait;
@@ -425,6 +436,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         _url = url;
         _providerName = s.providerName;
         _streamQuality = s.quality;
+        _headers = s.requestHeaders;
+        _filenameHint = s.fileNameHint;
         _appliedTrackPrefs = false;
         _externalAssActive = false;
         _cues = const [];
@@ -434,6 +447,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         _nextStream = null;
       });
       _forceMediaKit = false;
+      _forceMedia3 = false;
+      _stallFallbackUsed = false;
       _openCurrent(startAt: at);
       _loadSessionSubtitle();
       _showIndicator('Trying another source…');
@@ -446,8 +461,13 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _openCurrent({Duration startAt = Duration.zero}) {
     _engine = _forceMediaKit
         ? PlayerEngine.mediaKit
-        : playerEngineFor(_url,
-            isAndroid: Platform.isAndroid, isTv: TvController.instance.isTv);
+        : _forceMedia3
+            ? PlayerEngine.media3
+            : playerEngineFor(_url,
+                isAndroid: Platform.isAndroid,
+                isTv: TvController.instance.isTv,
+                filenameHint: _filenameHint);
+    _armStallWatchdog(startAt);
     _audioTracks = const [];
     _subtitleTracks = const [];
     _selectedAudioId = null;
@@ -463,6 +483,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         // Adaptive (HLS/DASH) cap on TV; single-track 4K still plays
         // (Media3 exceeds constraints when nothing else exists).
         maxVideoHeight: TvController.instance.isTv ? 1080 : null,
+        headers: _effectiveHeaders,
         audioLanguage: store.audioLanguage,
         subtitleLanguage: store.subtitleLanguage == kNoLanguage
             ? null
@@ -476,11 +497,47 @@ class _PlayerScreenState extends State<PlayerScreen>
       _media3.stop();
       _ensureMediaKit();
       _pendingSeek = startAt > Duration.zero ? startAt : null;
-      _player!.open(Media(_url));
+      _player!.open(Media(_url, httpHeaders: _effectiveHeaders));
       _player!.setRate(_rate);
       _player!.setVolume(_volume);
     }
     if (mounted) setState(() {});
+  }
+
+  /// Add-on proxy headers plus the same UA the downloader uses
+  /// (download played while stream sat black: redirect endpoints
+  /// treat mpv/ExoPlayer default UAs differently).
+  Map<String, String> get _effectiveHeaders {
+    if (!_url.startsWith('http')) return const {};
+    final hasUa =
+        _headers.keys.any((k) => k.toLowerCase() == 'user-agent');
+    return {
+      if (!hasUa) 'User-Agent': 'CineFinder/1.0 (Android)',
+      ..._headers,
+    };
+  }
+
+  /// Black 00:00 with no error (Comet RD): if nothing loaded after
+  /// 18s, try the other engine once, same position. UI untouched.
+  void _armStallWatchdog(Duration startAt) {
+    _stallTimer?.cancel();
+    if (_stallFallbackUsed || !_url.startsWith('http')) return;
+    if (!Platform.isAndroid) return;
+    final openedUrl = _url;
+    final openedEngine = _engine;
+    _stallTimer = Timer(const Duration(seconds: 18), () {
+      if (!mounted || _url != openedUrl || _engine != openedEngine) return;
+      if (_duration > Duration.zero || _completed) return;
+      _stallFallbackUsed = true;
+      _showIndicator('Switching player…');
+      if (openedEngine == PlayerEngine.mediaKit) {
+        _forceMediaKit = false;
+        _forceMedia3 = true;
+        _openCurrent(startAt: startAt);
+      } else {
+        _switchToMediaKit(at: startAt);
+      }
+    });
   }
 
   /// Fall back to libmpv (ASS subtitles / Media3 error), same position.
@@ -889,6 +946,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       _autoFallbacks = 0;
       _providerName = stream.providerName;
       _streamQuality = stream.quality;
+      _headers = stream.requestHeaders;
+      _filenameHint = stream.fileNameHint;
       _nextEpisode = null;
       _nextStream = null;
       _nextAlternatives = const [];
@@ -906,6 +965,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       _showControls = true;
     });
     _forceMediaKit = false;
+    _forceMedia3 = false;
+    _stallFallbackUsed = false;
     _openCurrent();
     _loadSessionSubtitle();
     _scheduleHide();
@@ -943,6 +1004,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _hideTimer?.cancel();
     _indicatorTimer?.cancel();
     _saveTimer?.cancel();
+    _stallTimer?.cancel();
     _teaserPlayNode.dispose();
     _teaserDismissNode.dispose();
     for (final s in _subs) {
@@ -1319,6 +1381,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       _url = stream.url!;
       _providerName = stream.providerName;
       _streamQuality = stream.quality;
+      _headers = stream.requestHeaders;
+      _filenameHint = stream.fileNameHint;
       _appliedTrackPrefs = false;
       _externalAssActive = false;
       _cues = const [];
@@ -1330,6 +1394,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       _nextStream = null;
     });
     _forceMediaKit = false;
+    _forceMedia3 = false;
+    _stallFallbackUsed = false;
     _openCurrent(startAt: _switchFromPosition);
     _loadSessionSubtitle();
     _onPositionTick();
