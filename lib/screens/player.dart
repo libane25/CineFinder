@@ -133,6 +133,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _forceMedia3 = false; // media_kit stall fallback
   Timer? _stallTimer;
   bool _stallFallbackUsed = false;
+  bool _errorFallbackUsed = false; // media_kit error -> Media3 once
   List<EmbeddedTrack> _audioTracks = const [];
   List<EmbeddedTrack> _subtitleTracks = const [];
   final Map<String, AudioTrack> _kitAudioById = {};
@@ -369,7 +370,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           // auto-safe refuses some 4K HEVC on TV -> software decode
           // lag. mediacodec-copy forces hardware decode when mpv is
           // the fallback engine.
-          hwdec: TvController.instance.isTv ? 'mediacodec-copy' : null,
+          // Android: force hardware decode in fallback too;
+          // auto-safe refuses some 4K HEVC -> software/error.
+          hwdec: Platform.isAndroid ? 'mediacodec-copy' : null,
         ));
     _subs.add(player.stream.playing.listen((v) {
       if (mounted && _engine == PlayerEngine.mediaKit) {
@@ -409,6 +412,12 @@ class _PlayerScreenState extends State<PlayerScreen>
         _forceMediaKit = false;
         _openCurrent(startAt: _switchFromPosition);
         _showIndicator('Quality switch failed — back to previous source');
+      } else if (!_errorFallbackUsed && Platform.isAndroid) {
+        _errorFallbackUsed = true;
+        _forceMediaKit = false;
+        _forceMedia3 = true;
+        _showIndicator('Switching player…');
+        _openCurrent(startAt: _position);
       } else if (!_kidsAutoFallback()) {
         final msg = '$e';
         _showIndicator(
@@ -454,6 +463,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _forceMediaKit = false;
       _forceMedia3 = false;
       _stallFallbackUsed = false;
+      _errorFallbackUsed = false;
       _openCurrent(startAt: at);
       _loadSessionSubtitle();
       _showIndicator('Trying another source…');
@@ -471,7 +481,8 @@ class _PlayerScreenState extends State<PlayerScreen>
             : playerEngineFor(_url,
                 isAndroid: Platform.isAndroid,
                 isTv: TvController.instance.isTv,
-                filenameHint: _filenameHint);
+                filenameHint: _filenameHint,
+                streamHint: _streamQuality);
     _armStallWatchdog(startAt);
     _audioTracks = const [];
     _subtitleTracks = const [];
@@ -1005,6 +1016,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _forceMediaKit = false;
     _forceMedia3 = false;
     _stallFallbackUsed = false;
+    _errorFallbackUsed = false;
     _openCurrent();
     _loadSessionSubtitle();
     _scheduleHide();
@@ -1434,6 +1446,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _forceMediaKit = false;
     _forceMedia3 = false;
     _stallFallbackUsed = false;
+    _errorFallbackUsed = false;
     _openCurrent(startAt: _switchFromPosition);
     _loadSessionSubtitle();
     _onPositionTick();

@@ -366,5 +366,21 @@ void hybridRoutingTests() {
         PlayerEngine.mediaKit);
     expect(playerEngineFor('https://x/movie.mkv', isAndroid: true),
         PlayerEngine.mediaKit);
+    // 4K/HEVC/HDR/DV MKV -> Media3 hardware first on tablet/phone too.
+    expect(
+        playerEngineFor('https://comet.example/playback/abc',
+            isAndroid: true,
+            filenameHint: 'Movie.2160p.WEB-DL.DV.HDR.x265.mkv'),
+        PlayerEngine.media3);
+    expect(
+        playerEngineFor('https://comet.example/playback/abc',
+            isAndroid: true,
+            filenameHint: 'Movie.mkv',
+            streamHint: '4K'),
+        PlayerEngine.media3);
+    expect(
+        playerEngineFor('https://x/movie.2160p.avi', isAndroid: true),
+        PlayerEngine.mediaKit);
+    expect(isHeavyStreamHint('Movie.1080p.x264.mkv'), isFalse);
   });
 }

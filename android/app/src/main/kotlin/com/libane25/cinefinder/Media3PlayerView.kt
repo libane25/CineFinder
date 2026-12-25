@@ -74,7 +74,7 @@ class Media3PlayerView(
         DefaultRenderersFactory(context)
             // Hardware decoder fallback instead of failing/stuttering
             // when the first decoder cannot handle a 4K profile.
-            .setEnableDecoderFallback(isTv)
+            .setEnableDecoderFallback(true)
             .setExtensionRendererMode(
                 DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
             )
@@ -85,16 +85,12 @@ class Media3PlayerView(
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(15_000, 60_000, 2_500, 5_000)
                 .apply {
-                    if (isTv) {
-                        // Buffer by bytes, not just time: 60s of 4K is
-                        // hundreds of MB on the 32-bit TV and
-                        // GC-thrashes. 48MB cap keeps a cushion
-                        // without memory pressure.
-                        setTargetBufferBytes(48 * 1024 * 1024)
-                        setPrioritizeTimeOverSizeThresholds(false)
-                    } else {
-                        setPrioritizeTimeOverSizeThresholds(true)
-                    }
+                    // Buffer by bytes, not just time: 60s of 4K is
+                    // hundreds of MB and GC-thrashes / errors after
+                    // loading (TV and Astra tablet alike). Byte cap
+                    // keeps a cushion without memory pressure.
+                    setTargetBufferBytes((if (isTv) 48 else 64) * 1024 * 1024)
+                    setPrioritizeTimeOverSizeThresholds(false)
                 }
                 .build()
         )

@@ -420,9 +420,29 @@ bool needsMediaKitFallback(String url) {
   return _mediaKitExtensions.any(path.endsWith);
 }
 
+/// Heavy 4K/HEVC/HDR/DV releases: libmpv auto-safe hwdec on a
+/// tablet/phone refuses or software-decodes these and errors after
+/// loading (Astra 4K), while Media3 uses the hardware HEVC decoder.
+/// Route heavy MKV/MP4 to Media3 first on all Android; Media3 error
+/// still falls back to media_kit at same position.
+bool isHeavyStreamHint(String hint) => RegExp(
+      r'2160p|\b4k\b|\buhd\b|x265|h\.?265|hevc|hdr10|hdr|dolby[ ._-]?vision|\bdv\b|remux',
+      caseSensitive: false)
+    .hasMatch(hint);
+
 PlayerEngine playerEngineFor(String url,
-    {required bool isAndroid, bool isTv = false, String? filenameHint}) {
+    {required bool isAndroid,
+    bool isTv = false,
+    String? filenameHint,
+    String? streamHint}) {
   if (!isAndroid) return PlayerEngine.mediaKit;
+  final heavyHint = '${filenameHint ?? ''} ${streamHint ?? ''} $url';
+  if (isHeavyStreamHint(heavyHint) &&
+      !RegExp(r'\.(avi|wmv|flv|mpg|mpeg|m2ts|vob|rmvb|ogv|divx)(\?|#|$)',
+              caseSensitive: false)
+          .hasMatch(url)) {
+    return PlayerEngine.media3;
+  }
   // Debrid playback URLs (Comet ElfHosted etc.) are often
   // extensionless redirect endpoints; the real container is only in
   // behaviorHints.filename. Route by that too, or an MKV lands on
