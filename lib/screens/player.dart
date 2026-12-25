@@ -272,7 +272,10 @@ class _PlayerScreenState extends State<PlayerScreen>
       // Smooth engine failed (codec/container): fall back to libmpv
       // at the same position instead of showing a dead player.
       _switchFromUrl = null;
-      _showIndicator('Switching player…');
+      final msg = message.length > 90
+          ? '${message.substring(0, 90)}…'
+          : message;
+      _showIndicator('Media3 error: $msg — switching player…');
       _switchToMediaKit(at: position);
     };
     _media3.onVideoSize = (w, h) {
@@ -407,7 +410,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         _openCurrent(startAt: _switchFromPosition);
         _showIndicator('Quality switch failed — back to previous source');
       } else if (!_kidsAutoFallback()) {
-        _showIndicator('Playback error — use Sources to pick another');
+        final msg = '$e';
+        _showIndicator(
+            'Playback error: ${msg.length > 110 ? '${msg.substring(0, 110)}…' : msg}');
       }
     }));
     _subs.add(player.stream.tracks.listen(_onKitTracks));
@@ -530,6 +535,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (_duration > Duration.zero || _completed) return;
       _stallFallbackUsed = true;
       _showIndicator('Switching player…');
+      _probeStream(openedUrl, openedEngine);
       if (openedEngine == PlayerEngine.mediaKit) {
         _forceMediaKit = false;
         _forceMedia3 = true;
@@ -538,6 +544,38 @@ class _PlayerScreenState extends State<PlayerScreen>
         _switchToMediaKit(at: startAt);
       }
     });
+  }
+
+  /// Astra-vs-Pixel diagnostic: same APK plays on Pixel, black on
+  /// Astra, download plays. Probe the stream like the downloader
+  /// (range GET, same headers) and surface status/type/host, so a
+  /// screenshot separates provider/uncached-debrid HTTP failure
+  /// from an engine/codec stall on that device.
+  Future<void> _probeStream(String url, PlayerEngine engine) async {
+    try {
+      final client = http.Client();
+      try {
+        final req = http.Request('GET', Uri.parse(url))
+          ..headers.addAll(_effectiveHeaders)
+          ..headers['Range'] = 'bytes=0-2047';
+        final resp =
+            await client.send(req).timeout(const Duration(seconds: 10));
+        await resp.stream.drain<void>().timeout(
+            const Duration(seconds: 5), onTimeout: () {});
+        if (!mounted || _url != url) return;
+        final type = resp.headers['content-type'] ?? '?';
+        final host = resp.request?.url.host ?? Uri.parse(url).host;
+        _showIndicator(
+            'Stream HTTP ${resp.statusCode} · $type · $host · ${engine.name} stalled');
+      } finally {
+        client.close();
+      }
+    } catch (e) {
+      if (!mounted || _url != url) return;
+      final msg = '$e';
+      _showIndicator(
+          'Stream probe failed: ${msg.length > 90 ? '${msg.substring(0, 90)}…' : msg}');
+    }
   }
 
   /// Fall back to libmpv (ASS subtitles / Media3 error), same position.
