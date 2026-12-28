@@ -43,3 +43,5 @@ workflows:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Payload/CineFinder.app/Info.plist
     artifacts:
       - CineFinder-v130.ipa
+
+# retrigger iOS build 2026-12-28
