@@ -632,6 +632,9 @@ class SectionRow extends StatefulWidget {
   /// TV: first card takes focus when entering content from the rail,
   /// instead of traversal guessing (filters / See-all landing).
   final bool autofocusFirst;
+  /// Mobile genre rows: larger poster cards (Wardhere 2026-12-28).
+  /// TV size is unchanged.
+  final bool bigPosters;
   const SectionRow({
     super.key,
     required this.title,
@@ -644,6 +647,7 @@ class SectionRow extends StatefulWidget {
     this.onRegisterNodes,
     this.onRegisterScroll,
     this.autofocusFirst = false,
+    this.bigPosters = false,
   });
 
   @override
@@ -702,7 +706,7 @@ class _SectionRowState extends State<SectionRow> {
   Widget build(BuildContext context) {
     if (widget.items.isEmpty) return const SizedBox.shrink();
     final tv = TvController.instance.isTv;
-    final cardWidth = tv ? 112.0 : 128.0;
+    final cardWidth = tv ? 112.0 : (widget.bigPosters ? 156.0 : 128.0);
     final nodes = tv ? _syncNodes() : const <FocusNode>[];
     if (tv) {
       widget.onRegisterNodes?.call(nodes);

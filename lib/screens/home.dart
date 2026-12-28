@@ -578,6 +578,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final key = 'section:${section.title}';
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SectionRow(
+        bigPosters: !kKidsMode && _genres.contains(section.title),
         title: section.title,
         items: section.items,
         onTap: _open,
