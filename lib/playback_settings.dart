@@ -420,15 +420,34 @@ bool needsMediaKitFallback(String url) {
   return _mediaKitExtensions.any(path.endsWith);
 }
 
-/// Heavy 4K/HEVC/HDR/DV releases: libmpv auto-safe hwdec on a
-/// tablet/phone refuses or software-decodes these and errors after
-/// loading (Astra 4K), while Media3 uses the hardware HEVC decoder.
-/// Route heavy MKV/MP4 to Media3 first on all Android; Media3 error
-/// still falls back to media_kit at same position.
+/// Heavy 4K/HEVC/HDR/DV releases. v1.4.30 routed heavy MKV to
+/// Media3 first, but on Astra that sat black/not loading (Matroska
+/// + HEVC + lossless audio is exactly where ExoPlayer stalls with
+/// no error), and the old watchdog only fired when duration was
+/// still zero, so libmpv was never tried. MKV therefore goes to
+/// media_kit/libmpv first again (the v1.4.29 path that played
+/// non-4K on Astra, now with mediacodec-copy hardware decode);
+/// heavy MP4/HLS still goes to Media3. Either engine stalling or
+/// erroring falls back to the other (player.dart watchdog).
 bool isHeavyStreamHint(String hint) => RegExp(
-      r'2160p|\b4k\b|\buhd\b|x265|h\.?265|hevc|hdr10|hdr|dolby[ ._-]?vision|\bdv\b|remux',
-      caseSensitive: false)
+        r'2160p|\b4k\b|\buhd\b|x265|h\.?265|hevc|hdr10|hdr|dolby[ ._-]?vision|\bdv\b|remux',
+        caseSensitive: false)
     .hasMatch(hint);
+
+String _extOf(String urlOrName) {
+  final path = urlOrName.split('?').first.split('#').first.toLowerCase();
+  final dot = path.lastIndexOf('.');
+  final slash = path.lastIndexOf('/');
+  return dot > slash ? path.substring(dot) : '';
+}
+
+/// Container extension from URL, else filename hint, else ''.
+/// Extensionless debrid URLs must not be assumed MP4.
+String streamContainerExt(String url, {String? filenameHint}) {
+  final fromUrl = _extOf(url);
+  if (fromUrl.isNotEmpty) return fromUrl;
+  return _extOf(filenameHint ?? '');
+}
 
 PlayerEngine playerEngineFor(String url,
     {required bool isAndroid,
@@ -436,35 +455,67 @@ PlayerEngine playerEngineFor(String url,
     String? filenameHint,
     String? streamHint}) {
   if (!isAndroid) return PlayerEngine.mediaKit;
-  final heavyHint = '${filenameHint ?? ''} ${streamHint ?? ''} $url';
-  if (isHeavyStreamHint(heavyHint) &&
-      !RegExp(r'\.(avi|wmv|flv|mpg|mpeg|m2ts|vob|rmvb|ogv|divx)(\?|#|$)',
-              caseSensitive: false)
-          .hasMatch(url)) {
-    return PlayerEngine.media3;
+  final ext = streamContainerExt(url, filenameHint: filenameHint);
+  // Legacy containers libmpv only, heavy or not.
+  if (_mediaKitExtensions.contains(ext) && ext != '.mkv') {
+    return PlayerEngine.mediaKit;
   }
-  // Debrid playback URLs (Comet ElfHosted etc.) are often
-  // extensionless redirect endpoints; the real container is only in
-  // behaviorHints.filename. Route by that too, or an MKV lands on
-  // Media3 and sits black at 00:00.
-  final hint = (filenameHint ?? '').toLowerCase();
-  if (hint.isNotEmpty && !needsMediaKitFallback(url)) {
-    if (isTv && hint.endsWith('.mkv')) return PlayerEngine.media3;
-    if (_mediaKitExtensions.any(hint.endsWith)) {
-      return PlayerEngine.mediaKit;
-    }
+  if (ext == '.mkv') {
+    // TV keeps Media3 hardware Matroska (smooth there); phone/
+    // tablet MKV goes libmpv first (see heavy note above).
+    return isTv ? PlayerEngine.media3 : PlayerEngine.mediaKit;
   }
-  // TV: MKV goes to Media3 first — ExoPlayer's Matroska extractor +
-  // hardware HEVC decode is smooth where libmpv software-decoded 4K
-  // MKV lagged like hell. Unsupported audio/container still falls
-  // back to media_kit on Media3 error, same position.
-  if (isTv) {
-    final path = url.split('?').first.split('#').first.toLowerCase();
-    if (path.endsWith('.mkv')) return PlayerEngine.media3;
-  }
-  return needsMediaKitFallback(url)
-      ? PlayerEngine.mediaKit
-      : PlayerEngine.media3;
+  // MP4/M4V/HLS/DASH/WebM and truly unknown extensionless:
+  // Media3 first, watchdog falls back to libmpv on stall/error.
+  return PlayerEngine.media3;
+}
+
+/// Human routing reason for the in-player playback log.
+String playerEngineReason(String url,
+    {required bool isAndroid,
+    bool isTv = false,
+    String? filenameHint,
+    String? streamHint}) {
+  final ext = streamContainerExt(url, filenameHint: filenameHint);
+  final heavy =
+      isHeavyStreamHint('${filenameHint ?? ''} ${streamHint ?? ''} $url');
+  final engine = playerEngineFor(url,
+      isAndroid: isAndroid,
+      isTv: isTv,
+      filenameHint: filenameHint,
+      streamHint: streamHint);
+  return '${engine.name} first: container=${ext.isEmpty ? 'unknown/extensionless' : ext}'
+      '${heavy ? ', heavy 4K/HEVC/HDR hint' : ''}${isTv ? ', TV' : ''}';
+}
+
+/// Log-safe stream identity: scheme + host + container extension
+/// only. Never the path/query, which carry debrid tokens.
+String sanitizeStreamUrlForLog(String url, {String? filenameHint}) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.host.isEmpty) return 'local file';
+  final ext = streamContainerExt(url, filenameHint: filenameHint);
+  return '${uri.scheme}://${uri.host}/…${ext.isEmpty ? '' : ext}';
+}
+
+/// True when an open attempt made no playback progress: position
+/// has not advanced past the start point, regardless of whether
+/// duration/metadata already loaded. The old watchdog required
+/// duration==0, so a stream that loaded metadata then sat black
+/// buffering forever never fell back. A user pause (not buffering,
+/// duration known, not playing) is not a stall.
+bool playbackAttemptStalled({
+  required Duration position,
+  required Duration startAt,
+  required Duration duration,
+  required bool buffering,
+  required bool playing,
+  required bool userPaused,
+}) {
+  if (userPaused) return false;
+  final progressed = position > startAt + const Duration(seconds: 2);
+  if (progressed) return false;
+  if (buffering || duration == Duration.zero) return true;
+  return playing; // playing but position frozen at start
 }
 
 /// Aspect modes shown in the player sheet, in display order.

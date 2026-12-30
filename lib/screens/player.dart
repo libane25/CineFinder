@@ -95,6 +95,7 @@ class PlayerScreen extends StatefulWidget {
   final String? streamQuality;
   final Map<String, String> headers;
   final String? filenameHint;
+  final String? streamHint;
   final List<StreamItem> alternatives;
 
   const PlayerScreen({
@@ -110,6 +111,7 @@ class PlayerScreen extends StatefulWidget {
     this.streamQuality,
     this.headers = const {},
     this.filenameHint,
+    this.streamHint,
     this.alternatives = const [],
   });
 
@@ -132,8 +134,16 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _forceMediaKit = false; // ASS subtitle / Media3 error fallback
   bool _forceMedia3 = false; // media_kit stall fallback
   Timer? _stallTimer;
-  bool _stallFallbackUsed = false;
-  bool _errorFallbackUsed = false; // media_kit error -> Media3 once
+  // Engines already tried for the current URL; watchdog/error
+  // fallback swaps to the untried engine, then next source.
+  final Set<PlayerEngine> _triedEngines = {};
+  int _autoSourceFallbacks = 0;
+  bool _userPaused = false;
+  bool _playbackFailed = false;
+  DateTime? _attemptOpenedAt;
+  // Copyable diagnostic log (host only, never token URL/headers).
+  final List<String> _playbackLog = [];
+  final Stopwatch _logClock = Stopwatch()..start();
   List<EmbeddedTrack> _audioTracks = const [];
   List<EmbeddedTrack> _subtitleTracks = const [];
   final Map<String, AudioTrack> _kitAudioById = {};
@@ -180,6 +190,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   String? _streamQuality;
   Map<String, String> _headers = const {};
   String? _filenameHint;
+  String? _streamHint;
   Duration? _pendingSeek;
   String? _switchFromUrl;
   Duration _switchFromPosition = Duration.zero;
@@ -192,7 +203,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   // Kids auto-fallback: URLs already tried for this episode and how
   // many automatic source hops were used (capped, no loop).
   final Set<String> _triedUrls = {};
-  int _autoFallbacks = 0;
   Episode? _nextEpisode; // episode the resolved stream belongs to
   StreamItem? _nextStream;
   List<StreamItem> _nextAlternatives = const [];
@@ -238,6 +248,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _streamQuality = widget.streamQuality;
     _headers = widget.headers;
     _filenameHint = widget.filenameHint;
+    _streamHint = widget.streamHint;
     _alternatives = widget.alternatives;
     _triedUrls.add(widget.url);
     _portrait = !TvController.instance.isTv && Store.instance.playerPortrait;
@@ -247,8 +258,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       onCasting: (device) {
         if (!mounted) return;
         _pause();
-        _showIndicator(
-            device == null ? 'Casting' : 'Casting to $device');
+        _showIndicator(device == null ? 'Casting' : 'Casting to $device');
       },
       onFailed: () {
         if (mounted) _showIndicator('Chromecast connection failed');
@@ -273,11 +283,15 @@ class _PlayerScreenState extends State<PlayerScreen>
       // Smooth engine failed (codec/container): fall back to libmpv
       // at the same position instead of showing a dead player.
       _switchFromUrl = null;
-      final msg = message.length > 90
-          ? '${message.substring(0, 90)}…'
-          : message;
-      _showIndicator('Media3 error: $msg — switching player…');
-      _switchToMediaKit(at: position);
+      final msg =
+          message.length > 90 ? '${message.substring(0, 90)}…' : message;
+      _log('Media3 error at ${position.inSeconds}s: $message');
+      if (!_triedEngines.contains(PlayerEngine.mediaKit)) {
+        _showIndicator('Media3 error: $msg — switching player…');
+        _switchToMediaKit(at: position);
+      } else {
+        _playbackDeadEnd('Media3 error: $message');
+      }
     };
     _media3.onVideoSize = (w, h) {
       if (mounted && w > 0 && h > 0) {
@@ -347,7 +361,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         st.buffering != _buffering ||
         (st.duration > Duration.zero && st.duration != _duration);
     _playing = st.playing;
-    _buffering = st.buffering;
+    // STATE_IDLE/READY before metadata reports buffering=false;
+    // keep Loading visible until duration/progress is real.
+    _buffering = st.buffering ||
+        (st.duration == Duration.zero && !_completed && !_userPaused);
     _position = st.position;
     if (st.duration > Duration.zero) _duration = st.duration;
     // Rebuilding the whole player tree 2-4x/sec (controls, sheets,
@@ -381,7 +398,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     }));
     _subs.add(player.stream.buffering.listen((v) {
       if (mounted && _engine == PlayerEngine.mediaKit) {
-        setState(() => _buffering = v);
+        setState(() =>
+            _buffering = v || (_duration == Duration.zero && !_userPaused));
       }
     }));
     _subs.add(player.stream.position.listen((v) {
@@ -412,16 +430,16 @@ class _PlayerScreenState extends State<PlayerScreen>
         _forceMediaKit = false;
         _openCurrent(startAt: _switchFromPosition);
         _showIndicator('Quality switch failed — back to previous source');
-      } else if (!_errorFallbackUsed && Platform.isAndroid) {
-        _errorFallbackUsed = true;
+      } else if (Platform.isAndroid &&
+          !_triedEngines.contains(PlayerEngine.media3)) {
+        _log('media_kit error: $e — switching to Media3');
         _forceMediaKit = false;
         _forceMedia3 = true;
         _showIndicator('Switching player…');
-        _openCurrent(startAt: _position);
-      } else if (!_kidsAutoFallback()) {
-        final msg = '$e';
-        _showIndicator(
-            'Playback error: ${msg.length > 110 ? '${msg.substring(0, 110)}…' : msg}');
+        _openCurrent(startAt: _position, reason: 'media_kit error');
+      } else {
+        _log('media_kit error: $e');
+        _playbackDeadEnd('media_kit error: $e');
       }
     }));
     _subs.add(player.stream.tracks.listen(_onKitTracks));
@@ -435,36 +453,110 @@ class _PlayerScreenState extends State<PlayerScreen>
     }));
   }
 
-  /// Kids only: the picked source failed — hop to the next ranked
-  /// source automatically (same position) instead of a dead player
-  /// a child cannot fix. Capped at 5 hops, never retries a URL.
-  bool _kidsAutoFallback() {
-    if (!kKidsMode || _autoFallbacks >= 5) return false;
-    for (final s in _alternatives) {
-      final url = s.url;
-      if (!s.isDirect || url == null || _triedUrls.contains(url)) continue;
+  void _log(String msg) {
+    final t = (_logClock.elapsedMilliseconds / 1000).toStringAsFixed(1);
+    _playbackLog.add('[$t s] $msg');
+    if (_playbackLog.length > 120) _playbackLog.removeAt(0);
+  }
+
+  String get _logText => [
+        'CineFinder playback log',
+        'title: $_title',
+        'provider: ${_providerName ?? '?'} quality: ${_streamQuality ?? '?'}',
+        'stream: ${sanitizeStreamUrlForLog(_url, filenameHint: _filenameHint)}',
+        'filename ext: ${streamContainerExt(_url, filenameHint: _filenameHint)}',
+        'headers: ${_headers.keys.join(', ')}',
+        ..._playbackLog,
+      ].join('\n');
+
+  void _showPlaybackLog() {
+    _log('log opened: engine=${_engine.name} playing=$_playing '
+        'buffering=$_buffering pos=${_position.inSeconds}s '
+        'dur=${_duration.inSeconds}s');
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: kSurface,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints:
+              BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.92),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [
+                const Expanded(
+                  child: Text('Playback log',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+                ),
+                TextButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: _logText));
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+                          content: Text('Log copied — paste it in chat')));
+                    }
+                  },
+                  icon: const Icon(Icons.copy_rounded, size: 18),
+                  label: const Text('Copy log'),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => Navigator.pop(ctx),
+                ),
+              ]),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: SelectableText(_logText,
+                      style: const TextStyle(fontSize: 12.5, height: 1.45)),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Both engines failed/stalled on this URL: hop to the next
+  /// untried direct source (cap 3), else stop with Log visible.
+  bool _autoNextSource(String why) {
+    if (_autoSourceFallbacks >= 3) return false;
+    final ranked = rankKidsStreams(_alternatives,
+        targetHeight: 1080, isTv: TvController.instance.isTv);
+    for (final cand in ranked) {
+      final url = cand.url;
+      if (!cand.isDirect || url == null || _triedUrls.contains(url)) {
+        continue;
+      }
       _triedUrls.add(url);
-      _autoFallbacks++;
+      _autoSourceFallbacks++;
+      _log('auto next source ($why): ${cand.providerName} '
+          '${cand.qualityLabel} '
+          '${sanitizeStreamUrlForLog(url, filenameHint: cand.routingFileNameHint)}');
       final at = _position;
       setState(() {
         _url = url;
-        _providerName = s.providerName;
-        _streamQuality = s.quality;
-        _headers = s.requestHeaders;
-        _filenameHint = s.fileNameHint;
+        _providerName = cand.providerName;
+        _streamQuality = cand.quality;
+        _headers = cand.requestHeaders;
+        _filenameHint = cand.routingFileNameHint;
+        _streamHint = '${cand.name ?? ''} ${cand.title ?? ''}';
         _appliedTrackPrefs = false;
         _externalAssActive = false;
         _cues = const [];
         _subtitleLabel = null;
         _buffering = true;
-        _nextEpisode = null;
-        _nextStream = null;
+        _duration = Duration.zero;
       });
       _forceMediaKit = false;
       _forceMedia3 = false;
-      _stallFallbackUsed = false;
-      _errorFallbackUsed = false;
-      _openCurrent(startAt: at);
+      _triedEngines.clear();
+      _playbackFailed = false;
+      _openCurrent(startAt: at, reason: 'auto next source');
       _loadSessionSubtitle();
       _showIndicator('Trying another source…');
       return true;
@@ -472,8 +564,21 @@ class _PlayerScreenState extends State<PlayerScreen>
     return false;
   }
 
+  void _playbackDeadEnd(String why) {
+    _log('FAILED both engines: $why — tap Log, copy, send');
+    _probeStream(_url, _engine);
+    if (_autoNextSource(why)) return;
+    setState(() {
+      _playbackFailed = true;
+      _buffering = false;
+      _showControls = true;
+    });
+    _showIndicator('Playback failed — tap Log (top) and copy it');
+  }
+
   /// Open [_url] on the right engine, preserving position/rate/volume.
-  void _openCurrent({Duration startAt = Duration.zero}) {
+  void _openCurrent(
+      {Duration startAt = Duration.zero, String reason = 'open'}) {
     _engine = _forceMediaKit
         ? PlayerEngine.mediaKit
         : _forceMedia3
@@ -482,7 +587,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                 isAndroid: Platform.isAndroid,
                 isTv: TvController.instance.isTv,
                 filenameHint: _filenameHint,
-                streamHint: _streamQuality);
+                streamHint: '$_streamQuality $_streamHint');
+    _triedEngines.add(_engine);
+    _attemptOpenedAt = DateTime.now();
+    _userPaused = false;
+    _log(
+        'open ($reason) ${playerEngineReason(_url, isAndroid: Platform.isAndroid, isTv: TvController.instance.isTv, filenameHint: _filenameHint, streamHint: '$_streamQuality $_streamHint')} '
+        'host=${sanitizeStreamUrlForLog(_url, filenameHint: _filenameHint)} '
+        'start=${startAt.inSeconds}s tried=${_triedEngines.map((e) => e.name).join(',')}');
     _armStallWatchdog(startAt);
     _audioTracks = const [];
     _subtitleTracks = const [];
@@ -500,6 +612,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         // (Media3 exceeds constraints when nothing else exists).
         maxVideoHeight: TvController.instance.isTv ? 1080 : null,
         headers: _effectiveHeaders,
+        filenameHint: _filenameHint,
         audioLanguage: store.audioLanguage,
         subtitleLanguage: store.subtitleLanguage == kNoLanguage
             ? null
@@ -525,43 +638,62 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// treat mpv/ExoPlayer default UAs differently).
   Map<String, String> get _effectiveHeaders {
     if (!_url.startsWith('http')) return const {};
-    final hasUa =
-        _headers.keys.any((k) => k.toLowerCase() == 'user-agent');
+    final hasUa = _headers.keys.any((k) => k.toLowerCase() == 'user-agent');
     return {
       if (!hasUa) 'User-Agent': 'CineFinder/1.0 (Android)',
       ..._headers,
     };
   }
 
-  /// Black 00:00 with no error (Comet RD): if nothing loaded after
-  /// 18s, try the other engine once, same position. UI untouched.
+  /// No-progress watchdog (10s): black 00:00 / Loading forever
+  /// with no error. Fires on position not advancing even when
+  /// duration already loaded (old version required duration==0
+  /// and only ever swapped engine once, so Astra could sit dead).
+  /// Swap to the untried engine; both tried -> probe + next
+  /// source / Log button dead-end. Re-arms per attempt.
   void _armStallWatchdog(Duration startAt) {
     _stallTimer?.cancel();
-    if (_stallFallbackUsed || !_url.startsWith('http')) return;
-    if (!Platform.isAndroid) return;
+    if (!_url.startsWith('http') || !Platform.isAndroid) return;
     final openedUrl = _url;
     final openedEngine = _engine;
-    _stallTimer = Timer(const Duration(seconds: 18), () {
+    _stallTimer = Timer(const Duration(seconds: 10), () {
       if (!mounted || _url != openedUrl || _engine != openedEngine) return;
-      if (_duration > Duration.zero || _completed) return;
-      _stallFallbackUsed = true;
-      _showIndicator('Switching player…');
+      if (_completed) return;
+      final stalled = playbackAttemptStalled(
+        position: _position,
+        startAt: startAt,
+        duration: _duration,
+        buffering: _buffering,
+        playing: _playing,
+        userPaused: _userPaused,
+      );
+      _log('watchdog ${openedEngine.name}: stalled=$stalled '
+          'pos=${_position.inSeconds}s dur=${_duration.inSeconds}s '
+          'buffering=$_buffering playing=$_playing');
+      if (!stalled) return;
       _probeStream(openedUrl, openedEngine);
-      if (openedEngine == PlayerEngine.mediaKit) {
-        _forceMediaKit = false;
-        _forceMedia3 = true;
-        _openCurrent(startAt: startAt);
+      final other = openedEngine == PlayerEngine.mediaKit
+          ? PlayerEngine.media3
+          : PlayerEngine.mediaKit;
+      if (!_triedEngines.contains(other)) {
+        _showIndicator('Not loading — switching player…');
+        if (other == PlayerEngine.media3) {
+          _forceMediaKit = false;
+          _forceMedia3 = true;
+          _openCurrent(startAt: startAt, reason: 'stall watchdog');
+        } else {
+          _switchToMediaKit(at: startAt);
+        }
       } else {
-        _switchToMediaKit(at: startAt);
+        _playbackDeadEnd('${openedEngine.name} stalled 10s, both tried');
       }
     });
   }
 
-  /// Astra-vs-Pixel diagnostic: same APK plays on Pixel, black on
-  /// Astra, download plays. Probe the stream like the downloader
-  /// (range GET, same headers) and surface status/type/host, so a
-  /// screenshot separates provider/uncached-debrid HTTP failure
-  /// from an engine/codec stall on that device.
+  /// Probe the stream like the downloader (range GET, same
+  /// headers); result goes to the playback log (status/type/host
+  /// only) so Copy log separates HTTP/debrid failure from
+  /// engine/codec stall.
   Future<void> _probeStream(String url, PlayerEngine engine) async {
     try {
       final client = http.Client();
@@ -571,17 +703,24 @@ class _PlayerScreenState extends State<PlayerScreen>
           ..headers['Range'] = 'bytes=0-2047';
         final resp =
             await client.send(req).timeout(const Duration(seconds: 10));
-        await resp.stream.drain<void>().timeout(
-            const Duration(seconds: 5), onTimeout: () {});
-        if (!mounted || _url != url) return;
+        await resp.stream
+            .drain<void>()
+            .timeout(const Duration(seconds: 5), onTimeout: () {});
         final type = resp.headers['content-type'] ?? '?';
         final host = resp.request?.url.host ?? Uri.parse(url).host;
+        final len = resp.headers['content-range'] ??
+            resp.headers['content-length'] ??
+            '?';
+        _log('probe ${engine.name}: HTTP ${resp.statusCode} '
+            'type=$type host=$host range/len=$len');
+        if (!mounted || _url != url) return;
         _showIndicator(
             'Stream HTTP ${resp.statusCode} · $type · $host · ${engine.name} stalled');
       } finally {
         client.close();
       }
     } catch (e) {
+      _log('probe ${engine.name} failed: $e');
       if (!mounted || _url != url) return;
       final msg = '$e';
       _showIndicator(
@@ -992,11 +1131,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       _triedUrls
         ..clear()
         ..add(stream.url!);
-      _autoFallbacks = 0;
       _providerName = stream.providerName;
       _streamQuality = stream.quality;
       _headers = stream.requestHeaders;
-      _filenameHint = stream.fileNameHint;
+      _filenameHint = stream.routingFileNameHint;
+      _streamHint = '${stream.name ?? ''} ${stream.title ?? ''}';
       _nextEpisode = null;
       _nextStream = null;
       _nextAlternatives = const [];
@@ -1015,8 +1154,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
     _forceMediaKit = false;
     _forceMedia3 = false;
-    _stallFallbackUsed = false;
-    _errorFallbackUsed = false;
+    _triedEngines.clear();
+    _playbackFailed = false;
     _openCurrent();
     _loadSessionSubtitle();
     _scheduleHide();
@@ -1432,7 +1571,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       _providerName = stream.providerName;
       _streamQuality = stream.quality;
       _headers = stream.requestHeaders;
-      _filenameHint = stream.fileNameHint;
+      _filenameHint = stream.routingFileNameHint;
+      _streamHint = '${stream.name ?? ''} ${stream.title ?? ''}';
       _appliedTrackPrefs = false;
       _externalAssActive = false;
       _cues = const [];
@@ -1445,8 +1585,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
     _forceMediaKit = false;
     _forceMedia3 = false;
-    _stallFallbackUsed = false;
-    _errorFallbackUsed = false;
+    _triedEngines.clear();
+    _playbackFailed = false;
     _openCurrent(startAt: _switchFromPosition);
     _loadSessionSubtitle();
     _onPositionTick();
@@ -1486,7 +1626,8 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _startAirPlay() async {
     if (!CastSupport.airPlayFriendly(_url)) {
-      _showIndicator('AirPlay needs MP4/HLS — pick that source, or mirror screen');
+      _showIndicator(
+          'AirPlay needs MP4/HLS — pick that source, or mirror screen');
       return;
     }
     _pause();
@@ -1591,6 +1732,14 @@ class _PlayerScreenState extends State<PlayerScreen>
     var i = 1; // node 0 is the back button
     FocusNode next() => _menuNode(i++);
     return [
+      TextButton.icon(
+        focusNode: next(),
+        onPressed: _showPlaybackLog,
+        icon: const Icon(Icons.bug_report_outlined,
+            size: 18, color: Colors.white),
+        label: const Text('Log',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+      ),
       if (_qualityOptions.length > 1)
         TextButton(
           focusNode: next(),
@@ -2060,6 +2209,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                               style: TextStyle(
                                   color: Colors.white,
                                   fontWeight: FontWeight.w700)),
+                          SizedBox(height: 4),
+                          Text('Stuck? Tap Log (top), Copy log',
+                              style: TextStyle(
+                                  color: Colors.white70, fontSize: 12)),
                         ],
                       ),
                     ),
@@ -2076,8 +2229,25 @@ class _PlayerScreenState extends State<PlayerScreen>
     // Explicit play()/pause() from known state: playOrPause() could
     // no-op against a stale mpv state after buffering/seek on TV.
     if (_playing) {
+      _userPaused = true;
+      _log('user pause at ${_position.inSeconds}s');
       _pause();
+    } else if (_playbackFailed ||
+        (_duration == Duration.zero &&
+            _attemptOpenedAt != null &&
+            DateTime.now().difference(_attemptOpenedAt!) >
+                const Duration(seconds: 10))) {
+      // Play button on a dead/not-loading stream retries fresh
+      // (both engines available again) instead of no-op play().
+      _log('play button retry (failed=$_playbackFailed)');
+      _triedEngines.clear();
+      _forceMediaKit = false;
+      _forceMedia3 = false;
+      _playbackFailed = false;
+      _buffering = true;
+      _openCurrent(startAt: _position, reason: 'play button retry');
     } else {
+      _userPaused = false;
       _play();
     }
     if (!_showControls) setState(() => _showControls = true);

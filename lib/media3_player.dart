@@ -128,10 +128,12 @@ class Media3Controller {
     String? subtitleLanguage,
     int? maxVideoHeight,
     Map<String, String> headers = const {},
+    String? filenameHint,
   }) =>
       _call('open', {
         'url': url,
         'headers': headers,
+        'filenameHint': filenameHint,
         'startMs': startAt.inMilliseconds,
         'maxVideoHeight': maxVideoHeight,
         'audioLanguage': audioLanguage,

@@ -366,21 +366,67 @@ void hybridRoutingTests() {
         PlayerEngine.mediaKit);
     expect(playerEngineFor('https://x/movie.mkv', isAndroid: true),
         PlayerEngine.mediaKit);
-    // 4K/HEVC/HDR/DV MKV -> Media3 hardware first on tablet/phone too.
+    // 4K/HEVC/HDR/DV MKV -> libmpv first on phone/tablet (v1.4.31:
+    // Media3-first sat black on Astra); watchdog swaps on stall.
     expect(
         playerEngineFor('https://comet.example/playback/abc',
             isAndroid: true,
             filenameHint: 'Movie.2160p.WEB-DL.DV.HDR.x265.mkv'),
-        PlayerEngine.media3);
+        PlayerEngine.mediaKit);
     expect(
         playerEngineFor('https://comet.example/playback/abc',
-            isAndroid: true,
-            filenameHint: 'Movie.mkv',
-            streamHint: '4K'),
-        PlayerEngine.media3);
+            isAndroid: true, filenameHint: 'Movie.mkv', streamHint: '4K'),
+        PlayerEngine.mediaKit);
+    // Heavy MP4 -> Media3 hardware first.
     expect(
-        playerEngineFor('https://x/movie.2160p.avi', isAndroid: true),
+        playerEngineFor('https://comet.example/playback/abc',
+            isAndroid: true, filenameHint: 'Movie.2160p.HEVC.mp4'),
+        PlayerEngine.media3);
+    // Extensionless unknown -> Media3 first, fallback on stall.
+    expect(
+        playerEngineFor('https://comet.example/playback/abc',
+            isAndroid: true, filenameHint: ''),
+        PlayerEngine.media3);
+    expect(playerEngineFor('https://x/movie.2160p.avi', isAndroid: true),
         PlayerEngine.mediaKit);
     expect(isHeavyStreamHint('Movie.1080p.x264.mkv'), isFalse);
+  });
+
+  test('stall watchdog: metadata loaded but no progress is stalled', () {
+    expect(
+        playbackAttemptStalled(
+            position: Duration.zero,
+            startAt: Duration.zero,
+            duration: const Duration(hours: 2),
+            buffering: true,
+            playing: false,
+            userPaused: false),
+        isTrue);
+    expect(
+        playbackAttemptStalled(
+            position: const Duration(seconds: 30),
+            startAt: Duration.zero,
+            duration: const Duration(hours: 2),
+            buffering: false,
+            playing: true,
+            userPaused: false),
+        isFalse);
+    expect(
+        playbackAttemptStalled(
+            position: Duration.zero,
+            startAt: Duration.zero,
+            duration: const Duration(hours: 2),
+            buffering: false,
+            playing: false,
+            userPaused: true),
+        isFalse);
+  });
+
+  test('log sanitizes token URL to host + ext only', () {
+    final out = sanitizeStreamUrlForLog(
+        'https://cdn.example.com/play/SECRETTOKEN?sig=abc',
+        filenameHint: 'Movie.mkv');
+    expect(out, 'https://cdn.example.com/….mkv');
+    expect(out.contains('SECRET'), isFalse);
   });
 }

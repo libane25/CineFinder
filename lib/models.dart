@@ -235,6 +235,7 @@ class StreamItem {
         if (e.value != null) '${e.key}': '${e.value}',
     };
   }
+
   bool get isHashOnly => !isDirect && infoHash != null;
 
   String get _haystack => '${name ?? ''} ${title ?? ''} ${description ?? ''}';
@@ -302,6 +303,25 @@ class StreamItem {
     if (isHashOnly) meta.add('Torrent stream — not supported in this build');
     if (meta.isNotEmpty) parts.add(meta.join('   '));
     return parts.join('\n');
+  }
+
+  /// Filename for engine routing only: '' when unknown, so an
+  /// extensionless debrid URL is not misrouted as MP4 (the old
+  /// 'video.mp4' default sent unknown MKV to Media3).
+  String get routingFileNameHint {
+    final fromHints = _s(behaviorHints['filename']);
+    if (fromHints != null && fromHints.isNotEmpty) return fromHints;
+    if (isDirect) {
+      final seg = Uri.tryParse(url!)?.pathSegments.lastOrNull;
+      if (seg != null && seg.contains('.')) {
+        try {
+          return Uri.decodeComponent(seg);
+        } catch (_) {
+          return seg;
+        }
+      }
+    }
+    return '';
   }
 
   String get fileNameHint {

@@ -304,7 +304,25 @@ class Media3PlayerView(
                 } else {
                     Uri.fromFile(java.io.File(url))
                 }
-                player.setMediaItem(MediaItem.fromUri(uri), startMs)
+                // Extensionless debrid URLs: tell ExoPlayer the
+                // container from the filename hint, or extractor
+                // inference can sit buffering with no error.
+                val hint = (args?.get("filenameHint")?.toString() ?: "")
+                    .lowercase()
+                val mime = when {
+                    hint.endsWith(".mkv") -> "video/x-matroska"
+                    hint.endsWith(".mp4") || hint.endsWith(".m4v") ->
+                        "video/mp4"
+                    hint.endsWith(".webm") -> "video/webm"
+                    hint.endsWith(".m3u8") ->
+                        "application/x-mpegURL"
+                    hint.endsWith(".mpd") -> "application/dash+xml"
+                    else -> null
+                }
+                val item = MediaItem.Builder().setUri(uri)
+                    .apply { if (mime != null) setMimeType(mime) }
+                    .build()
+                player.setMediaItem(item, startMs)
                 player.prepare()
                 player.playWhenReady = true
                 result.success(null)
