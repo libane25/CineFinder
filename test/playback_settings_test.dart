@@ -266,13 +266,20 @@ void main() {
           t('2', 'deu', title: 'German 5.1', codec: 'dts'),
         ], 'en'),
         1);
-    // Label hints count when numeric metadata is missing (MKV).
+    // Compatible stereo beats TrueHD/Atmos (Astra both engines
+    // failed TrueHD); TrueHD only when alone.
     expect(
         pickBestAudioTrackIndex([
           t('1', 'eng', title: 'English stereo'),
           t('2', 'eng', title: 'English TrueHD Atmos 7.1'),
         ], 'en'),
-        1);
+        0);
+    expect(
+        pickBestAudioTrackIndex([
+          t('2', 'eng', title: 'English TrueHD Atmos 7.1'),
+        ], 'en'),
+        0);
+    expect(isUnsupportedAudioError('NO_UNSUPPORTED_TYPE truehd'), isTrue);
     expect(pickBestAudioTrackIndex([], 'en'), isNull);
   });
 
@@ -382,10 +389,17 @@ void hybridRoutingTests() {
         playerEngineFor('https://comet.example/playback/abc',
             isAndroid: true, filenameHint: 'Movie.2160p.HEVC.mp4'),
         PlayerEngine.media3);
-    // Extensionless unknown -> Media3 first, fallback on stall.
+    // Extensionless unknown -> libmpv first phone/tablet (sniffs
+    // container), Media3 on TV.
     expect(
         playerEngineFor('https://comet.example/playback/abc',
             isAndroid: true, filenameHint: ''),
+        PlayerEngine.mediaKit);
+    expect(
+        playerEngineFor('https://comet.example/playback/abc',
+            isAndroid: true, isTv: true, filenameHint: ''),
+        PlayerEngine.media3);
+    expect(playerEngineFor('https://x/movie.mp4', isAndroid: true),
         PlayerEngine.media3);
     expect(playerEngineFor('https://x/movie.2160p.avi', isAndroid: true),
         PlayerEngine.mediaKit);
@@ -420,6 +434,50 @@ void hybridRoutingTests() {
             playing: false,
             userPaused: true),
         isFalse);
+  });
+
+  test('tiny/wrong source: Bodyguard trailer log case', () {
+    final expected =
+        expectedPlaybackDuration(type: 'movie', runtime: '129 min');
+    expect(expected, const Duration(minutes: 129));
+    expect(parseRuntimeMinutes('2h 9m'), 129);
+    expect(probeTotalBytes('bytes 0-2047/4310928', null), 4310928);
+    expect(
+        isTinyOrWrongSource(
+            totalBytes: 4310928,
+            expected: expected,
+            resumeAt: const Duration(seconds: 309)),
+        isTrue);
+    expect(
+        isTinyOrWrongSource(
+            duration: const Duration(seconds: 120),
+            expected: expected,
+            resumeAt: const Duration(seconds: 309)),
+        isTrue);
+    // Huge file + wrong 120s duration metadata is not tiny.
+    expect(
+        isTinyOrWrongSource(
+            totalBytes: 54500000000,
+            duration: const Duration(seconds: 120),
+            expected: expected),
+        isFalse);
+    expect(
+        isTinyOrWrongSource(
+            totalBytes: 1500 * 1024 * 1024,
+            duration: const Duration(hours: 2),
+            expected: expected,
+            resumeAt: const Duration(seconds: 309)),
+        isFalse);
+    expect(
+        clampResumeStart(const Duration(seconds: 309),
+            const Duration(seconds: 120)),
+        const Duration(seconds: 110));
+    expect(clampResumeStart(const Duration(seconds: 309), Duration.zero),
+        const Duration(seconds: 309));
+    expect(untriedEngine({PlayerEngine.media3}), PlayerEngine.mediaKit);
+    expect(untriedEngine({PlayerEngine.mediaKit}), PlayerEngine.media3);
+    expect(
+        untriedEngine({PlayerEngine.media3, PlayerEngine.mediaKit}), isNull);
   });
 
   test('log sanitizes token URL to host + ext only', () {

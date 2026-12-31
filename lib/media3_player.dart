@@ -31,11 +31,13 @@ class Media3State {
   final bool buffering;
   final Duration position;
   final Duration duration;
+  final Duration buffered;
   const Media3State({
     this.playing = false,
     this.buffering = true,
     this.position = Duration.zero,
     this.duration = Duration.zero,
+    this.buffered = Duration.zero,
   });
 }
 
@@ -80,6 +82,8 @@ class Media3Controller {
               Duration(milliseconds: (raw['positionMs'] as num?)?.toInt() ?? 0),
           duration:
               Duration(milliseconds: (raw['durationMs'] as num?)?.toInt() ?? 0),
+          buffered:
+              Duration(milliseconds: (raw['bufferedMs'] as num?)?.toInt() ?? 0),
         );
       case 'tracks':
         List<EmbeddedTrack> parse(dynamic list) => [

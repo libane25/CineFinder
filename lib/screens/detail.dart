@@ -519,7 +519,7 @@ class _DetailScreenState extends State<DetailScreen> {
           subtitleOptions: _subtitleOptions,
           episodes: _episodes,
           providerName: stream.providerName,
-          streamQuality: stream.quality,
+          streamQuality: stream.quality ?? stream.qualityLabel,
           headers: stream.requestHeaders,
           filenameHint: stream.routingFileNameHint,
           streamHint: '${stream.name ?? ''} ${stream.title ?? ''}',

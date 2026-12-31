@@ -705,9 +705,16 @@ class _HomeScreenState extends State<HomeScreen> {
                                   type: e.type,
                                   name: e.name,
                                   poster: e.poster,
-                                  background: e.background),
+                                  background: e.background,
+                                  runtime: e.runtime),
                               episodeId: e.episodeId,
                               startPositionSec: e.positionSec,
+                              providerName: e.providerName ??
+                                  Uri.tryParse(e.streamUrl!)?.host,
+                              streamQuality: e.streamQuality,
+                              filenameHint: e.filenameHint ?? '',
+                              streamHint:
+                                  '${e.providerName ?? ''} ${e.streamQuality ?? ''}',
                             ),
                           ),
                         );

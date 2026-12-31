@@ -361,6 +361,10 @@ class ContinueEntry {
   final int updatedAt;
   final List<String> genres;
   final String? certification;
+  final String? providerName;
+  final String? streamQuality;
+  final String? filenameHint;
+  final String? runtime;
 
   const ContinueEntry({
     required this.id,
@@ -375,6 +379,10 @@ class ContinueEntry {
     required this.updatedAt,
     this.genres = const [],
     this.certification,
+    this.providerName,
+    this.streamQuality,
+    this.filenameHint,
+    this.runtime,
   });
 
   double get progress =>
@@ -393,6 +401,10 @@ class ContinueEntry {
         'updatedAt': updatedAt,
         'genres': genres,
         'certification': certification,
+        'providerName': providerName,
+        'streamQuality': streamQuality,
+        'filenameHint': filenameHint,
+        'runtime': runtime,
       };
 
   factory ContinueEntry.fromJson(Map<String, dynamic> j) => ContinueEntry(
@@ -408,6 +420,10 @@ class ContinueEntry {
         updatedAt: _i(j['updatedAt']) ?? 0,
         genres: _strList(j['genres']),
         certification: _s(j['certification']),
+        providerName: _s(j['providerName']),
+        streamQuality: _s(j['streamQuality']),
+        filenameHint: _s(j['filenameHint']),
+        runtime: _s(j['runtime']),
       );
 }
 

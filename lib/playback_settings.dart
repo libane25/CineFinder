@@ -145,9 +145,41 @@ int _qualityRank(StreamItem s, int preferredHeight) {
   return 10000 + (h - preferredHeight);
 }
 
+/// TrueHD/Atmos/DTS-HD-only release: Astra libmpv decoder failed
+/// and Media3 reported NO_UNSUPPORTED_TYPE (Thunderbolts log
+/// 2026-12-31). A compatible track named alongside clears it.
+bool streamHasIncompatibleAudioOnly(StreamItem s) {
+  final text = '${s.name ?? ''} ${s.title ?? ''} ${s.description ?? ''}'
+      .toLowerCase();
+  final lossless =
+      RegExp(r'truehd|atmos|dts[- ]?hd|dts:x').hasMatch(text);
+  if (!lossless) return false;
+  final compatible =
+      RegExp(r'\baac\b|\bac3\b|eac3|ddp|dolby digital|\bdts\b(?!-?hd)')
+          .hasMatch(text);
+  return !compatible;
+}
+
+bool isUnsupportedAudioError(String message, {String? streamHint}) {
+  final text = '$message ${streamHint ?? ''}'.toLowerCase();
+  return text.contains('no_unsupported_type') ||
+      text.contains('unsupported_type') ||
+      (RegExp(r'truehd|atmos|dts[- ]?hd').hasMatch(text) &&
+          RegExp(r'decoder|codec|unsupported|failed|error')
+              .hasMatch(text));
+}
+
 int _compareStreams(StreamItem a, StreamItem b, int preferredHeight) {
   final cam = (a.isCamLike ? 1 : 0).compareTo(b.isCamLike ? 1 : 0);
   if (cam != 0) return cam;
+  final audio = (streamHasIncompatibleAudioOnly(a) ? 1 : 0)
+      .compareTo(streamHasIncompatibleAudioOnly(b) ? 1 : 0);
+  if (audio != 0) return audio;
+  // 54.5 GB source buffers forever on home Wi-Fi; sane size wins
+  // over a quality tie when an alternative exists.
+  final hugeA = (_streamSizeGb(a) ?? 0) > 25 ? 1 : 0;
+  final hugeB = (_streamSizeGb(b) ?? 0) > 25 ? 1 : 0;
+  if (hugeA != hugeB) return hugeA.compareTo(hugeB);
   final rank = _qualityRank(a, preferredHeight)
       .compareTo(_qualityRank(b, preferredHeight));
   if (rank != 0) return rank;
@@ -266,7 +298,7 @@ double kidsStreamScore(
   if (RegExp(r'dolby.?vision|\bdv\b|hdr10\+').hasMatch(text)) score += 900;
   if (RegExp(r'\bhdr\b').hasMatch(text)) score += 350;
   if (text.contains('remux')) score += 1600;
-  if (RegExp(r'truehd|dts-?hd|atmos').hasMatch(text)) score += 450;
+  if (streamHasIncompatibleAudioOnly(s)) score += 6000;
   if (text.contains('aac')) score -= 120;
 
   // Size sanity for the height: a 25 GB 1080p buffers forever on
@@ -281,6 +313,7 @@ double kidsStreamScore(
       _ => 18.0,
     };
     if (gb > softCap) score += (gb - softCap) * 220;
+    if (gb > 25) score += 5000; // 54 GB-class: buffer-forever risk
     if (gb < softCap * 0.08) score += 250;
   }
 
@@ -465,9 +498,14 @@ PlayerEngine playerEngineFor(String url,
     // tablet MKV goes libmpv first (see heavy note above).
     return isTv ? PlayerEngine.media3 : PlayerEngine.mediaKit;
   }
-  // MP4/M4V/HLS/DASH/WebM and truly unknown extensionless:
-  // Media3 first, watchdog falls back to libmpv on stall/error.
-  return PlayerEngine.media3;
+  // Known MP4/M4V/HLS/DASH/WebM: Media3 first.
+  if (const {'.mp4', '.m4v', '.m3u8', '.mpd', '.webm'}.contains(ext)) {
+    return PlayerEngine.media3;
+  }
+  // Truly unknown extensionless (Comet/debrid redirect, no filename):
+  // libmpv first on phone/tablet — it sniffs MP4/MKV itself, while
+  // Media3 can sit black guessing. TV keeps Media3 hardware path.
+  return isTv ? PlayerEngine.media3 : PlayerEngine.mediaKit;
 }
 
 /// Human routing reason for the in-player playback log.
@@ -549,10 +587,14 @@ List<String> playerOrientationNames({required bool portrait}) => portrait
     ? const ['portraitUp', 'portraitDown']
     : const ['landscapeLeft', 'landscapeRight'];
 
-/// Audio track quality score: more channels and higher bitrate win,
-/// lossless/Atmos codecs outrank lossy ones. Label hints ("7.1",
-/// "Atmos", "TrueHD") count when numeric metadata is missing, which
-/// is common for MKV tracks. Pure so picking is unit-testable.
+bool isIncompatibleAudioCodec(String? codec, String? label) =>
+    RegExp(r'truehd|atmos|dts[- ]?hd|dts:x|mlp')
+        .hasMatch('${codec ?? ''} ${label ?? ''}'.toLowerCase());
+
+/// Audio track quality score: compatible surround first. TrueHD/
+/// Atmos/DTS-HD failed on Astra in both engines, so they rank
+/// last when any compatible track exists (still picked if alone).
+/// Label hints count when numeric metadata is missing (MKV).
 int audioTrackQualityScore({
   String? codec,
   String? label,
@@ -576,19 +618,18 @@ int audioTrackQualityScore({
     // Cap so a huge-bitrate stereo track cannot beat surround.
     score += bitrate.clamp(0, 90000);
   }
+  if (isIncompatibleAudioCodec(codec, label)) score -= 1000000;
   const codecRank = [
-    ('truehd', 9000),
-    ('atmos', 8500),
-    ('dts-hd', 8000),
-    ('dtshd', 8000),
-    ('dts', 6000),
-    ('eac3', 5000),
-    ('ec-3', 5000),
-    ('ac3', 4000),
-    ('ac-3', 4000),
-    ('flac', 3500),
-    ('aac', 2000),
+    ('eac3', 9000),
+    ('ec-3', 9000),
+    ('ac3', 8000),
+    ('ac-3', 8000),
+    ('dts', 7000),
+    ('aac', 6000),
+    ('flac', 5000),
     ('mp3', 1000),
+    ('truehd', 100),
+    ('atmos', 100),
   ];
   for (final (name, rank) in codecRank) {
     if (text.contains(name)) {
@@ -628,7 +669,12 @@ int? pickBestAudioTrackIndex(
           .where((i) =>
               trackMatchesLanguage(tracks[i].language, tracks[i].title, pref))
           .toList();
-  final pool = inLanguage.isNotEmpty ? inLanguage : real;
+  var pool = inLanguage.isNotEmpty ? inLanguage : real;
+  final compatible = pool
+      .where((i) =>
+          !isIncompatibleAudioCodec(tracks[i].codec, tracks[i].title))
+      .toList();
+  if (compatible.isNotEmpty) pool = compatible;
   pool.sort((a, b) {
     final sa = audioTrackQualityScore(
         codec: tracks[a].codec,
@@ -674,4 +720,96 @@ int deviceTargetHeightFor(double shortestPx) {
     if (q <= shortestPx) target = q;
   }
   return target;
+}
+
+
+/// Parse catalogue runtime ("129 min", "2h 9m", "129") to minutes.
+int? parseRuntimeMinutes(String? runtime) {
+  if (runtime == null) return null;
+  final t = runtime.trim().toLowerCase();
+  if (t.isEmpty) return null;
+  final hm = RegExp(r'(\d+)\s*h(?:ours?)?\s*(\d+)?').firstMatch(t);
+  if (hm != null) {
+    return int.parse(hm.group(1)!) * 60 +
+        int.parse(hm.group(2) ?? '0');
+  }
+  final m = RegExp(r'(\d+)').firstMatch(t);
+  return m == null ? null : int.parse(m.group(1)!);
+}
+
+/// Expected full length for tiny-source detection. Movies use
+/// catalogue runtime (default 80 min); episodes at least 15 min.
+Duration expectedPlaybackDuration({String? type, String? runtime}) {
+  final mins = parseRuntimeMinutes(runtime);
+  if (mins != null && mins >= 10) return Duration(minutes: mins);
+  return type == 'series'
+      ? const Duration(minutes: 20)
+      : const Duration(minutes: 80);
+}
+
+/// Total bytes from Content-Range ("bytes 0-2047/4310928") or
+/// Content-Length. Null when unknown / "*".
+int? probeTotalBytes(String? contentRange, String? contentLength) {
+  final total = contentRange?.split('/').last.trim();
+  final fromRange = total == null ? null : int.tryParse(total);
+  if (fromRange != null && fromRange > 0) return fromRange;
+  final fromLength = int.tryParse(contentLength?.trim() ?? '');
+  return (fromLength != null && fromLength > 0) ? fromLength : null;
+}
+
+/// A trailer/sample/wrong endpoint served instead of the film:
+/// Wardhere Astra log 2026-12-31, The Bodyguard via Comet was
+/// 4,310,928 bytes / 120s with resume at 309s. Detect by tiny
+/// total size or duration far below expected / resume point.
+bool isTinyOrWrongSource({
+  int? totalBytes,
+  bool totalKnown = true,
+  Duration duration = Duration.zero,
+  required Duration expected,
+  Duration resumeAt = Duration.zero,
+}) {
+  if (expected < const Duration(minutes: 15)) return false;
+  // <25 MB cannot be a full movie/episode at any sane bitrate.
+  if (totalBytes != null && totalBytes < 25 * 1024 * 1024) return true;
+  // Huge file with wrong initial duration metadata (54.5 GB MP4
+  // reporting 120s, Thunderbolts log) is NOT a trailer.
+  if (totalBytes != null && totalBytes >= 25 * 1024 * 1024) {
+    return false;
+  }
+  // Duration alone only rejects once probe total is known/failed;
+  // caller defers while preflight is in flight.
+  if (!totalKnown) return false;
+  if (duration > Duration.zero &&
+      duration < const Duration(minutes: 6) &&
+      duration < expected ~/ 3) {
+    return true;
+  }
+  // Resume well past the end of a short file = wrong source,
+  // not a clamp-and-play case.
+  if (duration > Duration.zero &&
+      duration < const Duration(minutes: 15) &&
+      resumeAt > duration + const Duration(seconds: 30)) {
+    return true;
+  }
+  return false;
+}
+
+/// Clamp a resume/seek start inside a known duration. Unknown
+/// duration keeps the start (tiny-source guard handles trailers).
+Duration clampResumeStart(Duration startAt, Duration duration) {
+  if (startAt <= Duration.zero) return Duration.zero;
+  if (duration <= Duration.zero) return startAt;
+  if (startAt >= duration) {
+    final back = duration - const Duration(seconds: 10);
+    return back > Duration.zero ? back : Duration.zero;
+  }
+  return startAt;
+}
+
+/// The engine not yet tried for this URL, or null when both tried.
+PlayerEngine? untriedEngine(Set<PlayerEngine> tried) {
+  for (final e in PlayerEngine.values) {
+    if (!tried.contains(e)) return e;
+  }
+  return null;
 }

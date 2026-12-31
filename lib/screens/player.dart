@@ -138,6 +138,13 @@ class _PlayerScreenState extends State<PlayerScreen>
   // fallback swaps to the untried engine, then next source.
   final Set<PlayerEngine> _triedEngines = {};
   int _autoSourceFallbacks = 0;
+  int _attemptId = 0;
+  final Set<String> _tinyRejectedUrls = {};
+  Duration _attemptStartAt = Duration.zero;
+  final Map<String, int?> _probeTotals = {};
+  final Set<String> _preflightDone = {};
+  Duration _rawDuration = Duration.zero;
+  bool _audioErrorHopped = false;
   bool _userPaused = false;
   bool _playbackFailed = false;
   DateTime? _attemptOpenedAt;
@@ -286,7 +293,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       final msg =
           message.length > 90 ? '${message.substring(0, 90)}…' : message;
       _log('Media3 error at ${position.inSeconds}s: $message');
-      if (!_triedEngines.contains(PlayerEngine.mediaKit)) {
+      if (_handleUnsupportedAudio(message)) {
+        return;
+      } else if (!_triedEngines.contains(PlayerEngine.mediaKit)) {
         _showIndicator('Media3 error: $msg — switching player…');
         _switchToMediaKit(at: position);
       } else {
@@ -366,7 +375,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     _buffering = st.buffering ||
         (st.duration == Duration.zero && !_completed && !_userPaused);
     _position = st.position;
-    if (st.duration > Duration.zero) _duration = st.duration;
+    if (st.duration > Duration.zero) {
+      if (st.duration != _rawDuration) {
+        _log('media3 duration=${st.duration.inSeconds}s '
+            'buffered=${st.buffered.inSeconds}s pos=${st.position.inSeconds}s');
+      }
+      _rawDuration = st.duration;
+      _checkDurationMismatch(st.duration);
+      _duration = _trustedDuration(st.duration);
+    }
     // Rebuilding the whole player tree 2-4x/sec (controls, sheets,
     // platform-view overlay) stutters video on weak TV hardware.
     // Only rebuild when something visible can change: controls up,
@@ -413,12 +430,17 @@ class _PlayerScreenState extends State<PlayerScreen>
     }));
     _subs.add(player.stream.duration.listen((v) async {
       if (_engine != PlayerEngine.mediaKit) return;
-      if (mounted) setState(() => _duration = v);
+      if (v != _rawDuration && v > Duration.zero) {
+        _log('mediaKit duration=${v.inSeconds}s pos=${_position.inSeconds}s');
+      }
+      _rawDuration = v;
+      _checkDurationMismatch(v);
+      if (mounted) setState(() => _duration = _trustedDuration(v));
       if (_pendingSeek != null && v > Duration.zero) {
         final target = _pendingSeek!;
         _pendingSeek = null;
         _switchFromUrl = null;
-        await player.seek(target);
+        await player.seek(clampResumeStart(target, v));
       }
     }));
     _subs.add(player.stream.error.listen((e) {
@@ -430,13 +452,13 @@ class _PlayerScreenState extends State<PlayerScreen>
         _forceMediaKit = false;
         _openCurrent(startAt: _switchFromPosition);
         _showIndicator('Quality switch failed — back to previous source');
+      } else if (_handleUnsupportedAudio('$e')) {
+        return;
       } else if (Platform.isAndroid &&
           !_triedEngines.contains(PlayerEngine.media3)) {
         _log('media_kit error: $e — switching to Media3');
-        _forceMediaKit = false;
-        _forceMedia3 = true;
         _showIndicator('Switching player…');
-        _openCurrent(startAt: _position, reason: 'media_kit error');
+        _openEngine(PlayerEngine.media3, reason: 'media_kit error');
       } else {
         _log('media_kit error: $e');
         _playbackDeadEnd('media_kit error: $e');
@@ -462,9 +484,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   String get _logText => [
         'CineFinder playback log',
         'title: $_title',
-        'provider: ${_providerName ?? '?'} quality: ${_streamQuality ?? '?'}',
+        'provider: ${_providerName ?? Uri.tryParse(_url)?.host ?? '?'} '
+            'quality: ${_streamQuality ?? '?'}',
         'stream: ${sanitizeStreamUrlForLog(_url, filenameHint: _filenameHint)}',
-        'filename ext: ${streamContainerExt(_url, filenameHint: _filenameHint)}',
+        'filename: ${(_filenameHint == null || _filenameHint!.isEmpty) ? '(unknown)' : _filenameHint} '
+            'ext: ${streamContainerExt(_url, filenameHint: _filenameHint)}',
         'headers: ${_headers.keys.join(', ')}',
         ..._playbackLog,
       ].join('\n');
@@ -523,7 +547,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   /// Both engines failed/stalled on this URL: hop to the next
   /// untried direct source (cap 3), else stop with Log visible.
-  bool _autoNextSource(String why) {
+  bool _autoNextSource(String why, {Duration? startAt}) {
     if (_autoSourceFallbacks >= 3) return false;
     final ranked = rankKidsStreams(_alternatives,
         targetHeight: 1080, isTv: TvController.instance.isTv);
@@ -537,11 +561,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       _log('auto next source ($why): ${cand.providerName} '
           '${cand.qualityLabel} '
           '${sanitizeStreamUrlForLog(url, filenameHint: cand.routingFileNameHint)}');
-      final at = _position;
+      final at = startAt ?? _position;
       setState(() {
         _url = url;
         _providerName = cand.providerName;
-        _streamQuality = cand.quality;
+        _streamQuality = cand.quality ?? cand.qualityLabel;
         _headers = cand.requestHeaders;
         _filenameHint = cand.routingFileNameHint;
         _streamHint = '${cand.name ?? ''} ${cand.title ?? ''}';
@@ -555,6 +579,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       _forceMediaKit = false;
       _forceMedia3 = false;
       _triedEngines.clear();
+      _audioErrorHopped = false;
+      _rawDuration = Duration.zero;
       _playbackFailed = false;
       _openCurrent(startAt: at, reason: 'auto next source');
       _loadSessionSubtitle();
@@ -562,6 +588,79 @@ class _PlayerScreenState extends State<PlayerScreen>
       return true;
     }
     return false;
+  }
+
+  Duration get _expectedDuration => expectedPlaybackDuration(
+      type: widget.meta?.type, runtime: widget.meta?.runtime);
+
+  /// Trailer/sample/wrong endpoint (e.g. 4.3 MB, 120s for a film,
+  /// resume 309s): stop this URL, hop next source from 0, or fail
+  /// clearly. Never clamp-and-play the trailer.
+  bool _rejectTinySource(String why) {
+    if (!_tinyRejectedUrls.add(_url)) return true;
+    _log('TINY/WRONG SOURCE rejected: $why '
+        'expected=${_expectedDuration.inMinutes}min '
+        'provider=${_providerName ?? Uri.tryParse(_url)?.host ?? '?'} '
+        'quality=${_streamQuality ?? '?'} '
+        'filename=${_filenameHint ?? '(unknown)'}');
+    _stallTimer?.cancel();
+    _media3.stop();
+    _player?.pause();
+    if (_autoNextSource('tiny/wrong source: $why',
+        startAt: Duration.zero)) {
+      _showIndicator('Wrong source (trailer/sample) — trying another…');
+      return true;
+    }
+    setState(() {
+      _playbackFailed = true;
+      _buffering = false;
+      _playing = false;
+      _showControls = true;
+    });
+    _showIndicator(
+        'Wrong source: trailer/sample only — go back, pick another source');
+    return true;
+  }
+
+  void _checkDurationMismatch(Duration duration) {
+    if (duration <= Duration.zero || widget.meta == null) return;
+    final total = _probeTotals[_url];
+    if (total != null && total >= 25 * 1024 * 1024) {
+      // Huge file, short reported duration = bad metadata, not a
+      // trailer. Log once per attempt, keep playing.
+      if (_rawDuration != duration) {
+        _log('duration metadata suspect: dur=${duration.inSeconds}s '
+            'total=$total bytes expected=${_expectedDuration.inMinutes}min '
+            '— ignoring duration, not tiny source');
+      }
+      return;
+    }
+    if (!_preflightDone.contains(_url) && _url.startsWith('http')) {
+      return; // defer until probe total known/failed
+    }
+    if (isTinyOrWrongSource(
+        totalBytes: total,
+        duration: duration,
+        expected: _expectedDuration,
+        resumeAt: _attemptStartAt)) {
+      _rejectTinySource(
+          'duration=${duration.inSeconds}s total=${total ?? '?'} '
+          'resume=${_attemptStartAt.inSeconds}s');
+    }
+  }
+
+  /// Duration to trust for UI/save/teaser: a short duration on a
+  /// huge file is metadata noise, treat as unknown.
+  Duration _trustedDuration(Duration raw) {
+    final total = _probeTotals[_url];
+    if (widget.meta != null &&
+        total != null &&
+        total >= 25 * 1024 * 1024 &&
+        raw > Duration.zero &&
+        raw < _expectedDuration ~/ 3) {
+      return Duration.zero;
+    }
+    return raw;
   }
 
   void _playbackDeadEnd(String why) {
@@ -579,6 +678,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// Open [_url] on the right engine, preserving position/rate/volume.
   void _openCurrent(
       {Duration startAt = Duration.zero, String reason = 'open'}) {
+    startAt = clampResumeStart(startAt, _duration);
+    _attemptStartAt = startAt;
+    final attempt = ++_attemptId;
     _engine = _forceMediaKit
         ? PlayerEngine.mediaKit
         : _forceMedia3
@@ -592,9 +694,14 @@ class _PlayerScreenState extends State<PlayerScreen>
     _attemptOpenedAt = DateTime.now();
     _userPaused = false;
     _log(
-        'open ($reason) ${playerEngineReason(_url, isAndroid: Platform.isAndroid, isTv: TvController.instance.isTv, filenameHint: _filenameHint, streamHint: '$_streamQuality $_streamHint')} '
+        'open ($reason) engine=${_engine.name} '
+        'routing=${playerEngineReason(_url, isAndroid: Platform.isAndroid, isTv: TvController.instance.isTv, filenameHint: _filenameHint, streamHint: '$_streamQuality $_streamHint')} '
+        'provider=${_providerName ?? Uri.tryParse(_url)?.host ?? '?'} '
+        'quality=${_streamQuality ?? '?'} '
+        'filename=${(_filenameHint == null || _filenameHint!.isEmpty) ? '(unknown)' : _filenameHint} '
         'host=${sanitizeStreamUrlForLog(_url, filenameHint: _filenameHint)} '
         'start=${startAt.inSeconds}s tried=${_triedEngines.map((e) => e.name).join(',')}');
+    _preflightProbe(attempt);
     _armStallWatchdog(startAt);
     _audioTracks = const [];
     _subtitleTracks = const [];
@@ -645,6 +752,60 @@ class _PlayerScreenState extends State<PlayerScreen>
     };
   }
 
+  /// Concurrent range probe for movie/episode http sources: a
+  /// tiny total (trailer/sample) is rejected in ~1s instead of
+  /// stalling 10s seeking past its end. Probe failure never
+  /// blocks playback.
+  Future<void> _preflightProbe(int attempt) async {
+    final url = _url;
+    if (widget.meta == null || !url.startsWith('http')) return;
+    final ext = streamContainerExt(url, filenameHint: _filenameHint);
+    if (ext == '.m3u8' || ext == '.mpd') return;
+    try {
+      final client = http.Client();
+      try {
+        final req = http.Request('GET', Uri.parse(url))
+          ..headers.addAll(_effectiveHeaders)
+          ..headers['Range'] = 'bytes=0-2047';
+        final resp =
+            await client.send(req).timeout(const Duration(seconds: 5));
+        await resp.stream
+            .drain<void>()
+            .timeout(const Duration(seconds: 3), onTimeout: () {});
+        if (!mounted || attempt != _attemptId || _url != url) return;
+        final total = probeTotalBytes(resp.headers['content-range'],
+            resp.headers['content-length']);
+        _probeTotals[url] = total;
+        _preflightDone.add(url);
+        _log('preflight: HTTP ${resp.statusCode} '
+            'type=${resp.headers['content-type'] ?? '?'} '
+            'total=${total ?? '?'} bytes');
+        if (total != null &&
+            isTinyOrWrongSource(
+                totalBytes: total,
+                expected: _expectedDuration,
+                resumeAt: _attemptStartAt)) {
+          _rejectTinySource('total=$total bytes');
+        } else if (_rawDuration > Duration.zero) {
+          _checkDurationMismatch(_rawDuration);
+          if (mounted) {
+            setState(() => _duration = _trustedDuration(_rawDuration));
+          }
+        }
+      } finally {
+        client.close();
+      }
+    } catch (e) {
+      _preflightDone.add(url);
+      if (mounted && attempt == _attemptId && _url == url) {
+        _log('preflight failed (ignored): $e');
+        if (_rawDuration > Duration.zero) {
+          _checkDurationMismatch(_rawDuration);
+        }
+      }
+    }
+  }
+
   /// No-progress watchdog (10s): black 00:00 / Loading forever
   /// with no error. Fires on position not advancing even when
   /// duration already loaded (old version required duration==0
@@ -672,18 +833,10 @@ class _PlayerScreenState extends State<PlayerScreen>
           'buffering=$_buffering playing=$_playing');
       if (!stalled) return;
       _probeStream(openedUrl, openedEngine);
-      final other = openedEngine == PlayerEngine.mediaKit
-          ? PlayerEngine.media3
-          : PlayerEngine.mediaKit;
-      if (!_triedEngines.contains(other)) {
+      final other = untriedEngine(_triedEngines);
+      if (other != null) {
         _showIndicator('Not loading — switching player…');
-        if (other == PlayerEngine.media3) {
-          _forceMediaKit = false;
-          _forceMedia3 = true;
-          _openCurrent(startAt: startAt, reason: 'stall watchdog');
-        } else {
-          _switchToMediaKit(at: startAt);
-        }
+        _openEngine(other, at: startAt, reason: 'stall watchdog');
       } else {
         _playbackDeadEnd('${openedEngine.name} stalled 10s, both tried');
       }
@@ -728,12 +881,46 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  /// Fall back to libmpv (ASS subtitles / Media3 error), same position.
-  void _switchToMediaKit({Duration? at}) {
-    _forceMediaKit = true;
+  void _openEngine(PlayerEngine engine,
+      {Duration? at, String reason = 'engine switch'}) {
+    _forceMediaKit = engine == PlayerEngine.mediaKit;
+    _forceMedia3 = engine == PlayerEngine.media3;
     _appliedTrackPrefs = false;
-    _openCurrent(startAt: at ?? _position);
+    _openCurrent(startAt: at ?? _position, reason: reason);
   }
+
+  /// Unsupported-audio (TrueHD/Atmos) failure: select a compatible
+  /// track if one exists, else hop next source when alternatives
+  /// remain (both engines failed it on Astra), else other engine.
+  bool _handleUnsupportedAudio(String message) {
+    if (!isUnsupportedAudioError(message,
+        streamHint: '$_streamHint $_filenameHint')) {
+      return false;
+    }
+    _log('unsupported audio: $message');
+    final compatible = _audioTracks
+        .where((t) => !isIncompatibleAudioCodec(t.codec, t.label))
+        .toList();
+    if (compatible.isNotEmpty && !_audioErrorHopped) {
+      _audioErrorHopped = true;
+      _log('selecting compatible audio: ${compatible.first.codec} '
+          '${compatible.first.label ?? ''}');
+      _selectAudioTrack(compatible.first);
+      _openEngine(_engine, reason: 'compatible audio retry');
+      return true;
+    }
+    final hasAlternative = _alternatives.any((c) =>
+        c.isDirect && c.url != null && !_triedUrls.contains(c.url));
+    if (hasAlternative && _autoSourceFallbacks < 3) {
+      _showIndicator('TrueHD/Atmos unsupported — trying another source…');
+      return _autoNextSource('unsupported audio');
+    }
+    return false;
+  }
+
+  /// Fall back to libmpv (ASS subtitles / Media3 error), same position.
+  void _switchToMediaKit({Duration? at}) =>
+      _openEngine(PlayerEngine.mediaKit, at: at, reason: 'switch mediaKit');
 
   void _play() {
     if (_engine == PlayerEngine.media3) {
@@ -826,6 +1013,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// apply once. Embedded ASS/SSA is rendered by libmpv directly.
   void _applyTrackPrefs() {
     final audio = _audioTracks;
+    if (audio.isNotEmpty) {
+      _log('audio tracks: ${audio.map((t) => '${t.codec ?? '?'}${isIncompatibleAudioCodec(t.codec, t.label) ? '(incompatible)' : ''}').join(', ')}');
+    }
     final subs = _subtitleTracks;
     final store = Store.instance;
     if (audio.isNotEmpty) {
@@ -1132,7 +1322,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         ..clear()
         ..add(stream.url!);
       _providerName = stream.providerName;
-      _streamQuality = stream.quality;
+      _streamQuality = stream.quality ?? stream.qualityLabel;
       _headers = stream.requestHeaders;
       _filenameHint = stream.routingFileNameHint;
       _streamHint = '${stream.name ?? ''} ${stream.title ?? ''}';
@@ -1164,6 +1354,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _save() {
     final meta = widget.meta;
     if (meta == null || _duration.inSeconds <= 0) return;
+    if (isTinyOrWrongSource(
+        duration: _duration, expected: _expectedDuration)) return;
     Store.instance.saveProgress(ContinueEntry(
       id: meta.id,
       type: meta.type,
@@ -1177,6 +1369,10 @@ class _PlayerScreenState extends State<PlayerScreen>
       updatedAt: DateTime.now().millisecondsSinceEpoch,
       genres: meta.genres,
       certification: meta.certification,
+      providerName: _providerName,
+      streamQuality: _streamQuality,
+      filenameHint: _filenameHint,
+      runtime: meta.runtime,
     ));
   }
 
@@ -1569,7 +1765,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     setState(() {
       _url = stream.url!;
       _providerName = stream.providerName;
-      _streamQuality = stream.quality;
+      _streamQuality = stream.quality ?? stream.qualityLabel;
       _headers = stream.requestHeaders;
       _filenameHint = stream.routingFileNameHint;
       _streamHint = '${stream.name ?? ''} ${stream.title ?? ''}';

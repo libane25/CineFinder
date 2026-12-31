@@ -185,6 +185,7 @@ class Media3PlayerView(
                 "buffering" to (player.playbackState == Player.STATE_BUFFERING),
                 "positionMs" to player.currentPosition.coerceAtLeast(0),
                 "durationMs" to if (duration == C.TIME_UNSET) 0L else duration,
+                "bufferedMs" to player.bufferedPosition.coerceAtLeast(0),
             )
         )
     }
